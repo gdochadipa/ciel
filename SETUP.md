@@ -323,14 +323,27 @@ reads, use the enabled approval workflow and handle uncertain outcomes. It does
 not install Core, enable tools, create credentials or grant access.
 
 The skill is a separate source file, not part of the plugin's three-file runtime
-archive. From a reviewed repository checkout that contains `skills/ciel/SKILL.md`,
-run as the OpenClaw user:
+archive. First select the existing agent that receives the intended owner's
+WhatsApp messages:
+
+```bash
+openclaw agents list --bindings
+export CIEL_AGENT=REPLACE_WITH_YOUR_WHATSAPP_AGENT_ID
+```
+
+An exact peer binding takes priority over a catch-all/default route. Select the
+owner's existing agent; keep the routing and other agents unchanged. Multi-agent
+hosts require `--agent` for skill commands even when a default agent exists.
+Keep phone numbers and binding details private when asking for help.
+
+From a reviewed repository checkout that contains `skills/ciel/SKILL.md`, run as
+the OpenClaw user:
 
 ```bash
 export CIEL_SOURCE=/absolute/path/to/reviewed/ciel-checkout
-openclaw skills install "$CIEL_SOURCE/skills/ciel"
-openclaw skills info ciel --json
-openclaw skills check
+openclaw skills install "$CIEL_SOURCE/skills/ciel" --agent "$CIEL_AGENT"
+openclaw skills info ciel --agent "$CIEL_AGENT" --json
+openclaw skills check --agent "$CIEL_AGENT"
 ```
 
 For a download-only host, fetch just that skill from a reviewed full source
@@ -341,14 +354,15 @@ export CIEL_SKILL_REVISION=REPLACE_WITH_REVIEWED_COMMIT_CONTAINING_THE_SKILL
 (
   set -euo pipefail
   umask 077
+  : "${CIEL_AGENT:?Select and export the intended WhatsApp agent ID first}"
   [[ "$CIEL_SKILL_REVISION" =~ ^[a-f0-9]{40}$ ]] || exit 1
   ciel_skill=$(mktemp -d "$HOME/ciel-skill.XXXXXXXX")
   mkdir "$ciel_skill/ciel"
   curl -fL \
     "https://raw.githubusercontent.com/gdochadipa/ciel/$CIEL_SKILL_REVISION/skills/ciel/SKILL.md" \
     -o "$ciel_skill/ciel/SKILL.md"
-  openclaw skills install "$ciel_skill/ciel"
-  openclaw skills info ciel --json
+  openclaw skills install "$ciel_skill/ciel" --agent "$CIEL_AGENT"
+  openclaw skills info ciel --agent "$CIEL_AGENT" --json
 )
 ```
 
@@ -358,7 +372,7 @@ revision with your deployment notes. A local install does not publish to ClawHub
 
 OpenClaw discovers skills in the agent workspace and its managed skill roots.
 If an agent has a skill allowlist, admit `ciel` through that existing policy.
-Check visibility with `openclaw skills check --agent YOUR_AGENT_ID`. Start a new
+Check visibility with `openclaw skills check --agent "$CIEL_AGENT"`. Start a new
 session if the current skill snapshot has not refreshed. A workspace skill with
 the same name can shadow a managed copy; inspect the path in `skills info`.
 
@@ -452,6 +466,7 @@ Keep unrelated OpenClaw state, workspaces and memory intact.
 | Google access denied | Check service-account identity, API enablement, sharing, selected IDs and effective read scopes. |
 | Registry invalid | Check numeric `gid`, exact title, bounded range, unique aliases and disabled write permissions. |
 | Skill present but no Ciel tools | Skill discovery and plugin activation are separate; inspect plugin and agent tool policy. |
+| Skills command has no explicit owner | Select the owner agent with `agents list --bindings`, then use the same `--agent ID` for skill install/info/check. |
 | Preview/approval succeeds but outcome is uncertain | Inspect the same operation's history; request observation-only reconciliation, without another provider send. |
 | Preflight denied | Missing/unsafe configuration or incomplete actual host evidence; keep the gate intact. |
 
