@@ -12,6 +12,39 @@ The product and optional skill are called **Ciel**. The current plugin ID is
 **`secretary-tools`**, and its private npm package name is
 `@personal-secretary/openclaw-tools`. Use that plugin ID in OpenClaw commands.
 
+## Let your existing OpenClaw agent perform setup
+
+The manual commands below are also the agent's operator runbook. If you want
+OpenClaw to configure Ciel, install/update the `ciel` skill for the existing
+WhatsApp owner agent using [step 7](#7-install-the-ciel-usage-skill), then give that
+agent the setup request and selected file URLs. For example:
+
+> $ciel Set up this existing Ciel installation for my WhatsApp owner account.
+> Reuse the current OpenClaw installation and credentials. I will provide the
+> Sheets and Docs URLs. Extract their IDs/gid and prepare a read-only registry;
+> ask me only for unresolved tab/range choices. Prepare and validate the Core
+> and plugin configuration. Use the existing approval flow for administrative
+> changes, preserve unrelated settings and report any missing execution access.
+> Keep activation pending its actual qualification requirements.
+
+The agent should inspect actual file/exec tools and host permissions first, do
+the data extraction and candidate editing itself, and validate the result. The
+current plugin's 33 tools cover registered resource use, not registry setup;
+agent-managed setup uses separately authorized host tools and the offline Core
+CLI. A skill cannot enable missing tools or grant root access. If a privileged
+publish is unavailable, the agent should retain its validated candidate and
+present one concrete operator action rather than asking you to rewrite JSON.
+
+Keep token/key bodies inside local processes instead of model-visible file reads,
+tool arguments or chat output. Approving an exec action does not itself grant OS
+privileges. Keep existing approval and qualification checks; adding a registration
+may require a planned restart and fresh qualification. No routing, sudo or tool
+policy expansion is implied by installing this skill.
+
+Use the remaining sections directly when you prefer manual setup, or as the
+reference for reviewing the agent's proposed actions. On an already configured
+host, inspect and preserve existing files instead of rerunning first-setup blocks.
+
 ## What installation does
 
 | Stage | Result | Still needed |
@@ -345,6 +378,12 @@ openclaw skills install "$CIEL_SOURCE/skills/ciel" --agent "$CIEL_AGENT"
 openclaw skills info ciel --agent "$CIEL_AGENT" --json
 openclaw skills check --agent "$CIEL_AGENT"
 ```
+
+If the skill is already installed, inspect its selected-agent path and preserve
+any local customization first. For an intentional update to a newly reviewed
+source, add `--force` to the selected `skills install` command. An unchanged skill
+does not need reinstalling. Skill replacement does not change Core permissions
+or satisfy host qualification.
 
 For a download-only host, fetch just that skill from a reviewed full source
 commit **containing the skill**, then install the local directory:

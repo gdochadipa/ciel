@@ -8,7 +8,7 @@ wedding workbook is an optional domain profile. OpenClaw owns reminders and memo
 Already running OpenClaw? Follow the [setup tutorial](https://github.com/gdochadipa/ciel/blob/main/SETUP.md)
 for the downloadable package, existing Google credentials, WhatsApp owner binding,
 registered resources and activation checks. The separate [Ciel skill](https://github.com/gdochadipa/ciel/blob/main/skills/ciel/SKILL.md)
-teaches an OpenClaw agent how to use the tools. Installing either the plugin or
+guides authorized agent-managed setup and tool use. Installing either the plugin or
 the skill does not complete Core configuration or qualify a live deployment.
 
 Project instructions start at [AGENTS.md](AGENTS.md). Versioned rules cover

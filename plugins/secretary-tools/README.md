@@ -2,7 +2,7 @@
 
 For operator installation on an existing OpenClaw VPS, follow the
 [Ciel setup tutorial](https://github.com/gdochadipa/ciel/blob/main/SETUP.md).
-For model usage, install the separate
+For agent-managed setup and model usage, install the separate
 [Ciel skill](https://github.com/gdochadipa/ciel/blob/main/skills/ciel/SKILL.md)
 as described there. The skill name is `ciel`; the plugin ID remains
 `secretary-tools`. A skill supplies instructions, not runtime activation or access.
