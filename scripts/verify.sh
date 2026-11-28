@@ -10,6 +10,9 @@ fi
 cargo fmt --all -- --check
 cargo clippy --offline --locked --workspace --all-targets -- -D warnings
 cargo test --offline --locked --workspace
+if [[ "$(uname -s)" == Linux ]]; then
+  python3 -B scripts/verify_setup_profile.py
+fi
 bun run build
 bun run validate
 SECRETARY_HTTP_TESTS=1 bun run test

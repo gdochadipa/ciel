@@ -1,7 +1,7 @@
 use crate::domain::{
     error::CoreError,
     operation::{Operation, Outcome, Preview},
-    registry::{Document, Spreadsheet, View},
+    registry::{Document, Registry, Spreadsheet, View},
 };
 use serde_json::Value;
 use std::{future::Future, pin::Pin};
@@ -96,6 +96,16 @@ pub use WorkspacePort as SpreadsheetPort;
 
 /// Durable intent and atomic lifecycle persistence; no mutation is sent without it.
 pub trait OperationStore: Send + Sync {
+    /// Configuration setup must resolve a previous ambiguous effect before a new intent.
+    /// Stores without this capability fail closed.
+    fn unresolved_configuration(&self) -> PortFuture<'_, Result<bool, CoreError>> {
+        Box::pin(async {
+            Err(CoreError(
+                crate::domain::error::ErrorKind::Unavailable,
+                "setup_store_required",
+            ))
+        })
+    }
     fn audit<'a>(
         &'a self,
         id: Option<&'a str>,
@@ -122,4 +132,44 @@ pub trait OperationStore: Send + Sync {
         limit: usize,
         cursor: usize,
     ) -> PortFuture<'a, Result<Value, CoreError>>;
+}
+
+/// One fixed, private registry snapshot; it contains no secret configuration.
+#[derive(Clone)]
+pub struct RegistrySetupSnapshot {
+    /// None means this selected registry file has not been created.
+    pub registry: Option<Registry>,
+    /// Fingerprint of the exact observed bytes, or the absent-file sentinel.
+    pub revision: String,
+}
+
+/// Publication classification, independent of durable operation completion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RegistrySetupWrite {
+    /// The target and its directory were durably synchronized.
+    Applied,
+    /// The selected before-image no longer matches.
+    Conflict,
+    /// Publication failed before the target could change.
+    KnownFailure,
+    /// The target may have changed; observe rather than resend.
+    Uncertain,
+}
+
+/// Fixed-target registry IO; caller inputs never select a filesystem path.
+pub trait RegistrySetupPort: Send + Sync {
+    /// Read bounded validated registry bytes and their source fingerprint.
+    ///
+    /// # Errors
+    /// Returns a sanitized error for unavailable, unsafe or malformed data.
+    fn snapshot(&self) -> Result<RegistrySetupSnapshot, CoreError>;
+
+    /// Observe and synchronize a possible prior publication without rewriting it.
+    ///
+    /// # Errors
+    /// Returns a sanitized error when durable observation cannot be established.
+    fn observe(&self) -> Result<RegistrySetupSnapshot, CoreError>;
+
+    /// Compare the before-image and atomically publish exactly this registry.
+    fn publish(&self, revision: &str, registry: &Registry) -> RegistrySetupWrite;
 }

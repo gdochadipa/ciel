@@ -252,6 +252,9 @@ impl Writes {
                 return Err(CoreError::invalid());
             }
             let _guard = self.writer.lock().await;
+            if self.journal.get(id).await?.preview.resource_kind == ResourceKind::Registry {
+                return Err(CoreError(ErrorKind::Forbidden, "setup_profile_required"));
+            }
             let op = self
                 .journal
                 .approve(id, &p.preview_digest, &p.decision)
@@ -267,6 +270,9 @@ impl Writes {
     pub async fn reconcile(&self, state: &CommandBus, id: &str) -> Result<Value, CoreError> {
         let _guard = self.writer.lock().await;
         let op = self.journal.get(id).await?;
+        if op.preview.resource_kind == ResourceKind::Registry {
+            return Err(CoreError(ErrorKind::Forbidden, "setup_profile_required"));
+        }
         if op.state == OperationState::Applied {
             return Ok(op.preview.public(op.state.as_str()));
         }

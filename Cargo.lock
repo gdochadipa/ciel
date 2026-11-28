@@ -1310,6 +1310,7 @@ dependencies = [
  "jsonwebtoken",
  "libc",
  "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "sha2",

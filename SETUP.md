@@ -14,36 +14,85 @@ The product and optional skill are called **Ciel**. The current plugin ID is
 
 ## Let your existing OpenClaw agent perform setup
 
-The manual commands below are also the agent's operator runbook. If you want
-OpenClaw to configure Ciel, install/update the `ciel` skill for the existing
-WhatsApp owner agent using [step 7](#7-install-the-ciel-usage-skill), then give that
-agent the setup request and selected file URLs. For example:
+Install/update the `ciel` skill for the WhatsApp owner agent using
+[step 7](#7-install-the-ciel-usage-skill). The current source adds three bounded
+native setup tools; older 26/33-tool packages do not contain them. Build and verify
+a new release before using the bootstrap below. Installing instructions alone
+cannot activate runtime capabilities.
 
-> $ciel Set up this existing Ciel installation for my WhatsApp owner account.
-> Reuse the current OpenClaw installation and credentials. I will provide the
-> Sheets and Docs URLs. Extract their IDs/gid and prepare a read-only registry;
-> ask me only for unresolved tab/range choices. Prepare and validate the Core
-> and plugin configuration. Use the existing approval flow for administrative
-> changes, preserve unrelated settings and report any missing execution access.
-> Keep activation pending its actual qualification requirements.
+### Bounded native setup
 
-The agent should inspect actual file/exec tools and host permissions first, do
-the data extraction and candidate editing itself, and validate the result. The
-current plugin's 33 tools cover registered resource use, not registry setup;
-agent-managed setup uses separately authorized host tools and the offline Core
-CLI. A skill cannot enable missing tools or grant root access. If a privileged
-publish is unavailable, the agent should retain its validated candidate and
-present one concrete operator action rather than asking you to rewrite JSON.
+After installing the newly verified Core files, the operator runs one bootstrap
+from that same extracted archive. Keep the existing non-root OpenClaw OS account;
+bootstrap prepares a missing dedicated `secretary` account and protected private
+directories without starting services. Existing accounts/directories are checked
+and preserved. Select the owner agent; its single direct WhatsApp binding
+supplies the owner. No phone number, sheet ID, gid or secret is a command argument.
 
-Keep token/key bodies inside local processes instead of model-visible file reads,
-tool arguments or chat output. Approving an exec action does not itself grant OS
-privileges. Keep existing approval and qualification checks; adding a registration
-may require a planned restart and fresh qualification. No routing, sudo or tool
-policy expansion is implied by installing this skill.
+```bash
+ciel_agent='YOUR_EXISTING_AGENT_ID'
+ciel_commit="$(python3 -c 'import json; print(json.load(open("/opt/secretary/release.json"))["source_commit"])')"
+sudo python3 ./scripts/install.py setup \
+  --release /opt/secretary --revision "$ciel_commit" \
+  --openclaw-user "$USER" --agent "$ciel_agent" \
+  --openclaw-bin "$(command -v openclaw)" --node-bin "$(command -v node)" \
+  --activate-setup
+```
 
-Use the remaining sections directly when you prefer manual setup, or as the
-reference for reviewing the agent's proposed actions. On an already configured
-host, inspect and preserve existing files instead of rerunning first-setup blocks.
+Omit `--activate-setup` to prepare disabled configuration only. The flag explicitly
+starts the zero-provider setup profile and requests plugin enablement; it does not
+enable the service on boot, start production or qualify Google/approval delivery.
+The command authenticates a Core process proof before plugin enablement. Its
+receipt reports `live_approval_verified:false`; verify the actual owner approval
+prompt and denial path on the selected host before claiming that transport works.
+Executable paths are captured from the existing user's shell before sudo resets
+PATH; no replacement OpenClaw or Node is installed. Bootstrap targets that user's
+default `~/.openclaw` instance. Custom state paths/wrappers require an explicit
+operator procedure instead of guessing another installation.
+
+Bootstrap preserves unrelated settings and credentials, generates a distinct
+private setup key pair, binds the selected owner/agent, and adds only three tool
+names to that agent's existing `allow` or `alsoAllow` list. An existing global
+allowlist also gains only those three names; other agents have no setup factories.
+Global/provider deny policies remain effective;
+this is no generic exec/filesystem grant. It uses the supported archive installer,
+never edits OpenClaw's trust database, and cannot override an installation-policy
+block. A conflicting owner, active service, qualified feature configuration,
+foreign approval route, legacy journal, existing external registry or unmanaged
+service override requires explicit reconciliation; no data is reset or overwritten.
+Private environment and selected configuration backups stay under `/etc/secretary`.
+
+The protected setup override switches the existing service to
+`secretary-core service setup`. Normal production unit/preflight bytes stay intact.
+Only `ciel_setup_status`, `ciel_setup_preview` and `ciel_setup_apply` are exposed,
+for the selected agent. The model cannot select paths, owners, keys or permission
+flags, enable production, read credential bodies or call Google in this profile.
+
+Tell the owner agent:
+
+> $ciel Register these Sheets and Docs URLs for read-only use. Extract IDs/gid
+> yourself, ask only for missing tab/range choices, preview the exact registration,
+> and use the native owner decision to apply it. Keep source-runtime activation
+> pending its qualification requirements.
+
+Sheets inputs may need an exact tab title and bounded range such as `A1:D50`;
+`gid=0` is valid. These cannot be inferred through Google while the zero-provider
+profile is running. Status returns existing registrations. Preview is immutable;
+apply waits for the captured native allow-once decision and successful Core ACK.
+The pinned SDK limits approval descriptions to 512 characters. Ciel includes the
+complete changed resource fields or rejects the prompt and requests a smaller
+selection; it never truncates a decision. No new approval is needed for an
+already-applied operation. Unknown outcomes use status with the same operation ID.
+
+Applied registration is not verified Google access. Production admission and the
+controlled state/profile transition remain separate; the setup-bound journal is
+not accepted by normal source startup. Preserve it, including operation IDs and
+recovery evidence. Do not delete/relabel journal rows or remove the managed
+service override just to bypass admission. See the [setup protocol](contracts/registry-setup.md).
+
+The remaining sections are the manual operator runbook for existing source-serving
+installations, not additional steps to run blindly after the native setup profile.
+On configured hosts, inspect and preserve files rather than rerun first-setup blocks.
 
 ## What installation does
 

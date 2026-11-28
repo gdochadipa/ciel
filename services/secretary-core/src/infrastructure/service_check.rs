@@ -550,7 +550,7 @@ impl Release {
             || !hex(&self.source_commit, 40)
             // Inventory of this release, not its effective read-only exposure.
             // Compatibility still requires the exact compiled plugin manifest.
-            || self.tool_count != 33
+            || self.tool_count != 36
             || self.production_writes
             || self.starts_services
             || self.activates_plugins
@@ -671,7 +671,7 @@ mod tests {
             fixture.json(manifest["release_file"].as_str().unwrap(), json!({
                 "format_version":2,"source_commit":"a".repeat(40),
                 "build_host":{"system":"Linux","machine":"x86_64","libc":["glibc","2.39"]},
-                "tool_versions":{"rustc":"synthetic"},"tool_count":33,
+                "tool_versions":{"rustc":"synthetic"},"tool_count":36,
                 "production_writes":false,"starts_services":false,"activates_plugins":false,
                 "lock_hashes":{"Cargo.lock":"b".repeat(64),"bun.lock":"c".repeat(64)},"artifact_hashes":hashes
             }));
@@ -887,7 +887,7 @@ mod tests {
 
     #[test]
     fn declared_tool_inventory_must_match_this_release_without_activating_it() {
-        for count in [0, 26, 32, 34] {
+        for count in [0, 26, 32, 33, 34, 35, 37] {
             let mut fixture = Fixture::new();
             fixture.change_json("/opt/secretary/release.json", |value| {
                 value["tool_count"] = json!(count)

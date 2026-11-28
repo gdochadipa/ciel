@@ -11,3 +11,6 @@ pub mod service_launcher;
 #[cfg(any(test, all(target_os = "linux", target_env = "gnu")))]
 mod service_release;
 pub mod service_runtime;
+pub mod setup_protocol;
+pub mod setup_registry;
+pub mod setup_runtime;

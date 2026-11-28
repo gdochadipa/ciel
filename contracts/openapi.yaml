@@ -30,6 +30,12 @@
       "lifetime": "No task TTL; dialog/capture/dispatch handshake have separate bounds.",
       "qualification": "Supported Linux/SDK and live target qualification remain separate. Optional native summary memory uses the shared per-source stale fence and refresh; memory result is independent of write state.",
       "lifecycle": "Ordinary turns retain scope/counts. Qualified enrolled host contexts retire exact ended sessions through operator-only invalidate, with durable exact-context receipts rejecting delayed proposals. Successors wait for retirement ACK; uncertain source outcomes remain observation-only. No automatic retirement of opaque prior Gateway grants."
+    },
+    "x-registry-setup": {
+      "profile": "Explicit zero-provider service setup; normal serving refuses setup selection. Native model tools: ciel_setup_status, ciel_setup_preview, ciel_setup_apply. Setup does not admit production.",
+      "protocol": "contracts/registry-setup.md",
+      "defaults": "Off; production writes, tasks, scheduler, summary memory and qualification remain off.",
+      "recovery": "Shared journal/FSM; immutable preview and native approval ACK before fixed registry publication. Unknown outcomes observe the same ID without resend."
     }
   },
   "servers": [
@@ -4950,6 +4956,79 @@
           }
         }
       }
+    },
+    "/v1/setup/challenge": {
+      "get": {
+        "operationId": "setupChallenge",
+        "summary": "Native mutual-auth challenge; no source access or owner disclosure",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Verify proof under the distinct native setup key before sending a request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "generation": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "proof": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    }
+                  },
+                  "required": [
+                    "generation",
+                    "proof"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/setup": {
+      "post": {
+        "operationId": "setupCommand",
+        "summary": "Private configuration-only protocol; unavailable to source-serving profiles",
+        "security": [
+          {
+            "SetupProof": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "At most 32 KiB raw JSON; duplicate keys rejected after MAC verification.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetupFrame"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authenticated result. Inspect actual data.state; source access and production admission remain disabled."
+          },
+          "401": {
+            "description": "Invalid proof, generation, agent, replay, capacity or private envelope; no signed response."
+          },
+          "409": {
+            "description": "Authenticated conflict, expiry, missing approval or reconciliation requirement."
+          },
+          "413": {
+            "description": "Bounded input/preview/status exceeded; no new publication authorized."
+          },
+          "503": {
+            "description": "Authenticated storage/unavailable or unknown completion; inspect the same operation ID without resend."
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4962,6 +5041,12 @@
         "type": "http",
         "scheme": "bearer",
         "description": "Distinct operator credential for authorized legacy decisions, observation-only reconciliation and read-only task lifecycle; task increases grant no mutation authority. Never supplied as model input. Explicit scoped native task composition also uses this trusted adapter credential; it cannot elevate read-only policy. Also authenticates explicit evidence-cleanup previews and exact owner decisions; it is never supplied to model tool input."
+      },
+      "SetupProof": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "x-ciel-setup-proof",
+        "description": "Computed HMAC-SHA256 over domain and exact request bytes, not a plaintext key. Verify server challenge first and authenticate response status/body/nonce. See registry-setup.md."
       }
     },
     "schemas": {
@@ -6627,6 +6712,275 @@
             "additionalProperties": false
           }
         ]
+      },
+      "SetupRegistration": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "document"
+              },
+              "alias": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              }
+            },
+            "required": [
+              "kind",
+              "alias",
+              "id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "spreadsheet"
+              },
+              "alias": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "view": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "sheet_id": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "range": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            },
+            "required": [
+              "kind",
+              "alias",
+              "id",
+              "view",
+              "sheet_id",
+              "title",
+              "range"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "SetupRemoval": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "document",
+                  "spreadsheet"
+                ]
+              },
+              "alias": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              }
+            },
+            "required": [
+              "kind",
+              "alias"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "view"
+              },
+              "spreadsheet": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "view": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              }
+            },
+            "required": [
+              "kind",
+              "spreadsheet",
+              "view"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "SetupSelection": {
+        "type": "object",
+        "properties": {
+          "resources": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "$ref": "#/components/schemas/SetupRegistration"
+            }
+          },
+          "remove": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "$ref": "#/components/schemas/SetupRemoval"
+            }
+          }
+        },
+        "required": [],
+        "additionalProperties": false,
+        "description": "1\u20138 combined resources/removals; Core independently validates the complete read-only registry and bounded grid range."
+      },
+      "SetupCommand": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "status"
+              },
+              "operation_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "preview"
+              },
+              "operation_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "selection": {
+                "$ref": "#/components/schemas/SetupSelection"
+              }
+            },
+            "required": [
+              "action",
+              "operation_id",
+              "selection"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "decide"
+              },
+              "operation_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "preview_digest": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "decision": {
+                "enum": [
+                  "approve",
+                  "reject"
+                ]
+              }
+            },
+            "required": [
+              "action",
+              "operation_id",
+              "preview_digest",
+              "decision"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "apply"
+              },
+              "operation_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "action",
+              "operation_id"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "SetupFrame": {
+        "type": "object",
+        "properties": {
+          "generation": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "nonce": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "agent_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "command": {
+            "$ref": "#/components/schemas/SetupCommand"
+          }
+        },
+        "required": [
+          "generation",
+          "nonce",
+          "agent_id",
+          "command"
+        ],
+        "additionalProperties": false
       }
     }
   }

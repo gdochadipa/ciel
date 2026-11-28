@@ -7,7 +7,7 @@ For agent-managed setup and model usage, install the separate
 as described there. The skill name is `ciel`; the plugin ID remains
 `secretary-tools`. A skill supplies instructions, not runtime activation or access.
 
-Owner-only plugin for registered Google Sheets, Google Docs and native reminders, targeting the actual **OpenClaw 2026.10.7** SDK. The 33 declared tools use one loopback Rust Core for deterministic reads and controlled writes. Wedding-specific views/reports are optional domain profiles; general resource access uses `config/workspace.example.json`.
+Owner-only plugin for registered Google Sheets, Google Docs and native reminders, targeting the actual **OpenClaw 2026.10.7** SDK. The 33 normal runtime factories use one loopback Rust Core for deterministic reads and controlled writes. Wedding-specific views/reports are optional domain profiles; general resource access uses `config/workspace.example.json`.
 
 ## Resource capabilities
 
@@ -32,8 +32,8 @@ An exhausted task emits one prepaid stop notice, then empty text until an operat
 increases the budget or closes/creates a task. Recreating a tool or changing a
 tool-call ID cannot reset counters. The separate operator bearer is never read by
 this bridge profile. Native summaries, model completions, reminders and mutations
-are disabled; `summaryMemoryEnabled:true` is rejected. Tool metadata still declares
-33 tools (including seven disabled task tools), so a host must separately qualify its effective exposure/routing. This
+are disabled; `summaryMemoryEnabled:true` is rejected. Tool metadata declares
+36 tools (including seven gated task tools and three separate setup tools), so a host must separately qualify its effective exposure/routing. This
 option grants no startup admission or live host authority. See the
 [budget protocol](../../contracts/read-task-budget.md).
 
@@ -211,3 +211,19 @@ simulated Google: ordinary turns use one scope decision; reset uses a new decisi
 for its successor, without clearing uncertain-source fences or resending writes.
 All75 protected cases and the219-input unchanged-source check pass. Target/live
 owner and command routing remain unqualified.
+
+## Bounded native registry setup
+
+`setupOnly` defaults false. In the explicit setup-only profile, the plugin exposes
+only `ciel_setup_status`, `ciel_setup_preview` and `ciel_setup_apply`, and only to
+`setupAgentId`. The native module reads `setupKeyFile` outside the agent workspace,
+under current v2 owner authority; model arguments never supply paths/keys/actors.
+A current owner-only WhatsApp approval route, exact immutable preview and Core
+approval ACK precede publication. The full changed resource diff must fit the
+SDK's 512-character approval description; oversized prompts fail closed.
+
+This separate configuration capability does not enable business tools, Google
+writes, tasks, reminders, memory or qualification. Setup startup never constructs
+a provider client. Use a newly verified 36-tool release and the [operator bootstrap](https://github.com/gdochadipa/ciel/blob/main/SETUP.md#bounded-native-setup).
+The production state/profile transition remains separate; preserve the setup
+journal and do not bypass source admission. See [protocol](../../contracts/registry-setup.md).

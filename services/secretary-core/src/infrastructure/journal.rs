@@ -16,6 +16,7 @@ use std::{
 };
 mod evidence;
 pub mod read_budget;
+mod setup;
 pub mod write_tasks;
 struct JournalLock {
     file: std::fs::File,
@@ -76,7 +77,7 @@ impl Journal {
         let journal = Self::open_inner(directory, false).await?;
         let mut tx = journal.pool.begin().await.map_err(|_| storage())?;
         let write_binding: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='write_task_binding'",
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('write_task_binding','setup_binding')",
         )
         .fetch_one(&mut *tx)
         .await
@@ -194,6 +195,20 @@ impl Journal {
             .connect_with(options)
             .await
             .map_err(|_| storage())?;
+        if recover {
+            let bound: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='setup_binding'",
+            )
+            .fetch_one(&pool)
+            .await
+            .map_err(|_| storage())?;
+            if bound != 0 {
+                return Err(CoreError(
+                    ErrorKind::Forbidden,
+                    "setup_state_requires_setup_profile",
+                ));
+            }
+        }
         sqlx::query("CREATE TABLE IF NOT EXISTS operations(operation_id TEXT PRIMARY KEY, request_digest TEXT NOT NULL, preview TEXT NOT NULL, state TEXT NOT NULL, updated_at INTEGER NOT NULL)").execute(&pool).await.map_err(|_|storage())?;
         sqlx::query("CREATE TABLE IF NOT EXISTS audit(sequence INTEGER PRIMARY KEY AUTOINCREMENT, operation_id TEXT, event TEXT NOT NULL, occurred_at INTEGER NOT NULL)").execute(&pool).await.map_err(|_|storage())?;
         if recover {
@@ -393,6 +408,15 @@ impl Journal {
 }
 
 impl crate::application::ports::OperationStore for Journal {
+    fn unresolved_configuration(
+        &self,
+    ) -> crate::application::ports::PortFuture<'_, Result<bool, CoreError>> {
+        Box::pin(async {
+            let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM operations WHERE state IN ('applying','uncertain','reconciliation')")
+                .fetch_one(&self.pool).await.map_err(|_| storage())?;
+            Ok(count != 0)
+        })
+    }
     fn audit<'a>(
         &'a self,
         id: Option<&'a str>,

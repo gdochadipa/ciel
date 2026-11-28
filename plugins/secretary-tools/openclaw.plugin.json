@@ -39,6 +39,20 @@
       "readOnlyRuntime": {
         "type": "boolean",
         "default": false
+      },
+      "setupOnly": {
+        "type": "boolean",
+        "default": false
+      },
+      "setupAgentId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "setupKeyFile": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096
       }
     },
     "additionalProperties": false
@@ -84,7 +98,10 @@
       "tasks_capture",
       "tasks_execute",
       "tasks_discard",
-      "tasks_end"
+      "tasks_end",
+      "ciel_setup_status",
+      "ciel_setup_preview",
+      "ciel_setup_apply"
     ]
   }
 }

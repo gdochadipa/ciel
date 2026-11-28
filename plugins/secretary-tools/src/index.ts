@@ -3,14 +3,16 @@ import type {OpenClawPluginApi,OpenClawPluginToolContext,AnyAgentTool} from 'ope
 import {defineToolPlugin} from 'openclaw/plugin-sdk/tool-plugin';
 import {Type} from 'typebox';
 import {bindNativeInvocation,NativeApprovalAuthority} from './native-authority.js';
-import {bindNativeSessionInvocation} from './native-lifecycle.js';
+import {bindNativeSessionInvocation,registerNativeSessionLifecycle} from './native-lifecycle.js';
 import {executeWithSummaryMemory} from './summary-memory.js';
 import {createSecretary, secretaryModelText, reminderTools, secretaryToolNames, commitTools, type Options} from './bridge.js';
 import {taskToolNames,taskToolSchemas,taskToolDescriptions,isTaskTool,isTaskApprovalTool,taskToolInput} from './task-tool-specs.js';
 import {registerNativeTaskLifecycle} from './task-lifecycle.js';
 import {taskToolClient,TaskToolApprovals,executeTaskTool} from './task-tools.js';
+import {setupToolNames,setupToolSchemas,setupToolDescriptions,isSetupTool,setupToolClient,SetupApprovals,executeSetupTool} from './setup-tools.js';
 // Tasks use native host composition; the legacy bridge cannot grant scope.
-const allToolNames=[...secretaryToolNames,...taskToolNames];
+const businessToolNames=[...secretaryToolNames,...taskToolNames];
+const allToolNames=[...businessToolNames,...setupToolNames];
 const reminderDescriptions:Record<string,string>={
  reminders_create:'Create a reminder using a stable reminder_id and an exact timestamp with offset or a five-field cron schedule. Clarify ambiguous dates first. Reuse the ID to reconcile a retry; a changed request conflicts. Execution does not prove message delivery.',
  reminders_list:'List owner-scoped native reminders, including disabled and retained completed jobs. A scheduler discovery error means the list is incomplete; do not infer that a reminder is missing.',
@@ -59,6 +61,8 @@ const schemas=Object.fromEntries(Object.entries(specs).map(([name,[required,prop
 
 Object.assign(schemas,taskToolSchemas);
 Object.assign(documentDescriptions,taskToolDescriptions);
+Object.assign(schemas,setupToolSchemas);
+Object.assign(documentDescriptions,setupToolDescriptions);
 
 // Authoring metadata is constructed without reading credentials or connecting to a host.
 const bridges=new WeakMap<OpenClawPluginApi,ReturnType<typeof createSecretary>>();
@@ -78,6 +82,11 @@ function taskApprovalsFor(api:OpenClawPluginApi):TaskToolApprovals {
  let approvals=taskApprovals.get(api);if(approvals===undefined){approvals=new TaskToolApprovals();taskApprovals.set(api,approvals);}return approvals;
 }
 const nativeAuthorities=new WeakMap<OpenClawPluginApi,NativeApprovalAuthority>();
+const setupApprovals=new WeakMap<OpenClawPluginApi,SetupApprovals>();
+function setupApprovalsFor(api:OpenClawPluginApi):SetupApprovals {
+ let approvals=setupApprovals.get(api);
+ if(approvals===undefined){approvals=new SetupApprovals();setupApprovals.set(api,approvals);}return approvals;
+}
 function authorityFor(api:OpenClawPluginApi):NativeApprovalAuthority {
  let authority=nativeAuthorities.get(api);
  if(authority===undefined){authority=new NativeApprovalAuthority();nativeAuthorities.set(api,authority);}
@@ -86,13 +95,19 @@ function authorityFor(api:OpenClawPluginApi):NativeApprovalAuthority {
 function createTool(api:OpenClawPluginApi,context:OpenClawPluginToolContext,name:string):AnyAgentTool {
  const toolContext=bindNativeSessionInvocation(api,context);
  const taskApproval=isTaskApprovalTool(name)&&api.pluginConfig?.taskToolsEnabled===true&&api.pluginConfig?.readOnlyRuntime!==true;
- if(commitTools.some(tool=>tool===name)||taskApproval)authorityFor(api).remember(name,toolContext);
+ if(commitTools.some(tool=>tool===name)||taskApproval||name==='ciel_setup_apply')authorityFor(api).remember(name,toolContext);
  return {
    name,label:name,description:documentDescriptions[name]??reminderDescriptions[name]??'Owner-only secretary operation; input cannot set actor, credentials, host or outbound recipient.',
    parameters:Type.Unsafe(schemas[name]),
    async execute(_toolCallId,params,signal) {
     const invocation=bindNativeInvocation(toolContext,signal);
     try {
+     if(isSetupTool(name)){
+      const client=setupToolClient(api,invocation,signal);
+      const data=await executeSetupTool(name,params,invocation,client,setupApprovalsFor(api));client.check();
+      const result={ok:true,data};return {content:[{type:'text',text:JSON.stringify(result)}],details:result};
+     }
+     if(api.pluginConfig?.setupOnly===true)throw new Error('SETUP_PROFILE');
      if(isTaskTool(name)){
       const client=taskToolClient(api,invocation,signal),input=taskToolInput(name,params);
       const result=await executeTaskTool(name,input,invocation,client,taskApprovalsFor(api));
@@ -126,6 +141,9 @@ const entry=defineToolPlugin({
   schedulerQualified:Type.Optional(Type.Boolean({default:false})),
   summaryMemoryEnabled:Type.Optional(Type.Boolean({default:false})),
   readOnlyRuntime:Type.Optional(Type.Boolean({default:false})),
+  setupOnly:Type.Optional(Type.Boolean({default:false})),
+  setupAgentId:Type.Optional(Type.String({minLength:1,maxLength:256})),
+  setupKeyFile:Type.Optional(Type.String({minLength:1,maxLength:4096})),
  },{additionalProperties:false}),
  tools:tool=>allToolNames.map(name=>tool({
   name,label:name,description:documentDescriptions[name]??reminderDescriptions[name]??'Owner-only secretary operation; input cannot set actor, credentials, host or outbound recipient.',
@@ -136,9 +154,22 @@ const entry=defineToolPlugin({
 // The authoring helper registers v1 callbacks. Preserve its static metadata, but
 // explicitly opt runtime factories into the SDK's host-bound v2 authority.
 entry.register=(api)=>{
- registerNativeTaskLifecycle(api);
- for(const name of allToolNames)api.registerTool({contextVersion:2,create:context=>createTool(api,context,name)},{name});
+ if(api.pluginConfig?.setupOnly===true)registerNativeSessionLifecycle(api);else registerNativeTaskLifecycle(api);
+ const runtimeNames=api.pluginConfig?.setupOnly===true?setupToolNames:businessToolNames;
+ for(const name of runtimeNames)api.registerTool({contextVersion:2,create:context=>api.pluginConfig?.setupOnly===true&&context.agentId!==api.pluginConfig?.setupAgentId?null:createTool(api,context,name)},{name});
  api.on('before_tool_call',async(event,context)=>{
+  if(isSetupTool(event.toolName)){
+   if(api.pluginConfig?.setupOnly!==true)return {block:true,blockReason:'Ciel setup profile is disabled'};
+   if(event.toolName!=='ciel_setup_apply')return;
+   try {
+    const native=authorityFor(api).capture(event.toolName,context),client=setupToolClient(api,native,context.abortSignal);
+    return {requireApproval:await setupApprovalsFor(api).prepare(event.params,native,client)};
+   }catch(error:unknown){
+    if(error instanceof Error&&error.message==='SETUP_APPROVAL_PREVIEW_TOO_LARGE')return {block:true,blockReason:'The complete registry diff exceeds the SDK approval display limit. Preview fewer resources; no registry change was applied.'};
+    return {block:true,blockReason:'Current selected owner agent, its private approval route and an unexpired Ciel registry preview are required'};
+   }
+  }
+  if(api.pluginConfig?.setupOnly===true&&businessToolNames.some(tool=>tool===event.toolName))return {block:true,blockReason:'Setup profile forbids source, memory, task and reminder operations'};
   if(isTaskTool(event.toolName)){
    if(api.pluginConfig?.readOnlyRuntime===true)return {block:true,blockReason:'Read-only runtime forbids tasks'};
    if(!isTaskApprovalTool(event.toolName))return;

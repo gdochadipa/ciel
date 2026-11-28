@@ -116,7 +116,7 @@ else:sys.exit(8)
         self.assertTrue((output / 'bin/secretary-core').stat().st_mode & 0o111)
         self.assertIn('SECRETARY_WRITES_ENABLED=false', (output / 'templates/service.env.example').read_text())
         self.assertIn('SECRETARY_WRITE_TASKS_ENABLED=false', (output / 'templates/service.env.example').read_text())
-        self.assertEqual(receipt['tool_count'], 33)
+        self.assertEqual(receipt['tool_count'], 36)
         self.assertFalse(json.loads((output / 'templates/qualification.example.json').read_text())['qualified'])
         self.assertFalse(json.loads((output / 'templates/registry.example.json').read_text())['spreadsheets'][0]['create_tabs'])
         verified = self.run_cli('verify', '--release', output, '--revision', revision)
@@ -297,6 +297,12 @@ else:sys.exit(8)
                     member.size = len(data)
                     packed.addfile(member, io.BytesIO(data))
             return path
+        self.assertEqual(len(install.plugin_contract(archive(manifest))), 36)
+        manifest['configSchema']['properties']['setupOnly']['default'] = True
+        with self.assertRaisesRegex(install.InstallerError, 'inactive defaults differ'):
+            install.plugin_contract(archive(manifest))
+        manifest['configSchema']['properties']['setupOnly']['default'] = False
+        manifest['contracts']['tools'] = [name for name in manifest['contracts']['tools'] if not name.startswith('ciel_setup_')]
         self.assertEqual(len(install.plugin_contract(archive(manifest))), 33)
         for key in ('taskToolsEnabled', 'taskTransportQualified'):
             manifest['configSchema']['properties'][key]['default'] = True

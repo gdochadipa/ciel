@@ -15,6 +15,7 @@ pub mod read_budget;
 pub mod registry;
 pub mod registry_diff;
 pub mod service_config;
+pub mod setup;
 pub mod sheets_summary;
 pub mod tabs;
 pub mod write_model;

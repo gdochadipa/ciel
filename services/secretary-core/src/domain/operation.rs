@@ -10,6 +10,7 @@ pub enum ResourceKind {
     GoogleDocs,
     SheetsTab,
     SheetsGrid,
+    Registry,
 }
 impl ResourceKind {
     fn is_sheets(&self) -> bool {
@@ -36,6 +37,12 @@ pub struct Preview {
 }
 impl Preview {
     pub fn request_digest(&self) -> String {
+        if self.resource_kind == ResourceKind::Registry {
+            return digest(
+                &json!({"domain":"ciel.setup.registry.v1","operation_id":self.operation_id,
+                "actor":self.actor,"fields":self.fields}),
+            );
+        }
         if self.resource_kind == ResourceKind::SheetsGrid {
             return digest(
                 &json!({"resource_kind":"sheets_grid","operation_id":self.operation_id,"actor":self.actor,"spreadsheet":self.spreadsheet,"view":self.view,"fields":self.fields}),

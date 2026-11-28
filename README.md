@@ -91,7 +91,7 @@ sudo python3 scripts/install.py install-files --revision "$SECRETARY_REVISION" \
 Real filesystem installation requires Linux/root; --root supports a private disposable
 root exercise. Existing config/state is preserved; conflicting releases, units and
 unsafe paths fail closed. The release contains Core, the three-file SDK plugin
-archive (33 declared tools in the current source), MIT license, preflight/backup
+archive (36 declared tools in the current source), MIT license, preflight/backup
 utilities, inactive templates, this README as
 INSTALLATION.md and a commit/hash receipt. The standalone installer shipped in a release
 supports verify/install-files without a source checkout.
@@ -106,3 +106,16 @@ are satisfied. Plugin --no-enable alone does not override an existing enabled
 host policy; inspect effective policy before separately authorized registration.
 
 Licensed under the [MIT License](LICENSE).
+
+### Bounded OpenClaw setup
+
+The current source adds `ciel_setup_status`, `ciel_setup_preview` and
+`ciel_setup_apply`. A one-time operator bootstrap in the newly verified archive
+configures a zero-provider profile for one existing owner agent. The agent then
+registers Sheets/Docs from URLs through immutable previews and native owner
+approval. Setup mode exposes only these three tools; normal mode retains its
+33 business/task factories with existing qualification gates. All setup defaults
+are off. See [the operator tutorial](https://github.com/gdochadipa/ciel/blob/main/SETUP.md#bounded-native-setup)
+and [protocol](https://github.com/gdochadipa/ciel/blob/main/contracts/registry-setup.md). Production admission and migration
+from setup-bound state remain separate; package verification does not prove live
+owner approval, Google access or source activation.

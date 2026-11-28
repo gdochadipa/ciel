@@ -15,6 +15,7 @@ use std::sync::Arc;
 enum ExecutionPolicy {
     Legacy,
     ReadOnly,
+    Setup,
 }
 
 /// In-process command dispatch; no broker, queue, or transport dependency.
@@ -26,6 +27,7 @@ pub struct CommandBus {
     pub(crate) writes: Option<Arc<Writes>>,
     policy: ExecutionPolicy,
     authority: Option<Arc<dyn super::ports::RuntimeAuthority>>,
+    setup: Option<Arc<super::setup::RegistrySetup>>,
 }
 impl CommandBus {
     pub fn new(
@@ -44,7 +46,24 @@ impl CommandBus {
             writes: None,
             policy: ExecutionPolicy::Legacy,
             authority: None,
+            setup: None,
         })
+    }
+    /// Compose the same bus with no provider client and only configuration commands.
+    pub fn new_setup(setup: super::setup::RegistrySetup) -> Self {
+        Self {
+            registry: Arc::new(Registry {
+                version: "setup-only".into(),
+                spreadsheets: vec![],
+                documents: vec![],
+            }),
+            owner: setup.owner().into(),
+            source: Arc::new(NoWorkspace),
+            writes: None,
+            policy: ExecutionPolicy::Setup,
+            authority: None,
+            setup: Some(Arc::new(setup)),
+        }
     }
     /// Explicit read-only construction is independent of coordinator enablement.
     pub fn new_read_only(
@@ -119,7 +138,14 @@ impl CommandBus {
     }
 
     async fn dispatch(&self, command: Command) -> Result<Value, CoreError> {
+        if self.policy == ExecutionPolicy::Setup {
+            return match (command, self.setup.as_ref()) {
+                (Command::Setup(command), Some(setup)) => setup.execute(command).await,
+                _ => Err(CoreError(ErrorKind::Forbidden, "setup_profile")),
+            };
+        }
         match command {
+            Command::Setup(_) => Err(CoreError(ErrorKind::Forbidden, "setup_profile_required")),
             Command::Cleanup(command) => {
                 if self.is_read_only() {
                     return Err(CoreError(ErrorKind::Forbidden, "readonly_profile"));
@@ -174,7 +200,10 @@ impl CommandBus {
             return Err(CoreError(ErrorKind::Forbidden, "readonly_profile"));
         }
         match command {
-            Command::Cleanup(_) | Command::TaskControl(_) | Command::TaskExecute { .. } => {
+            Command::Setup(_)
+            | Command::Cleanup(_)
+            | Command::TaskControl(_)
+            | Command::TaskExecute { .. } => {
                 unreachable!("task commands routed above")
             }
 
@@ -232,6 +261,24 @@ impl CommandBus {
         self.writes
             .as_deref()
             .ok_or(CoreError(ErrorKind::Forbidden, "writes_disabled"))
+    }
+}
+struct NoWorkspace;
+impl WorkspacePort for NoWorkspace {
+    fn read<'a>(
+        &'a self,
+        _: &'a crate::domain::registry::Spreadsheet,
+    ) -> super::ports::PortFuture<'a, Result<Value, CoreError>> {
+        Box::pin(async { Err(CoreError(ErrorKind::Forbidden, "setup_profile")) })
+    }
+    fn write_values<'a>(
+        &'a self,
+        _: &'a crate::domain::registry::Spreadsheet,
+        _: &'a crate::domain::registry::View,
+        _: &'a crate::domain::operation::Preview,
+        _: Option<usize>,
+    ) -> super::ports::PortFuture<'a, super::ports::WriteOutcome> {
+        Box::pin(async { super::ports::WriteOutcome::Rejected })
     }
 }
 async fn read(

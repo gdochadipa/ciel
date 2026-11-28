@@ -2,6 +2,13 @@ use secretary_core::google::GoogleAccess;
 use secretary_core::{router, AppState, GoogleClient, Registry};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.len() == 2 && args[0] == "service" && args[1] == "setup" {
+        if let Err(code) = secretary_core::infrastructure::setup_runtime::run() {
+            eprintln!("{code}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     if args.first().is_some_and(|value| value == "service")
         && args
             .get(1)
@@ -51,6 +58,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 #[tokio::main]
 async fn serve() -> Result<(), Box<dyn std::error::Error>> {
+    if !matches!(
+        std::env::var("SECRETARY_SETUP_ENABLED").as_deref(),
+        Err(std::env::VarError::NotPresent) | Ok("false")
+    ) {
+        return Err("setup profile requires the explicit service setup entry".into());
+    }
     let registry: Registry = secretary_core::infrastructure::config::read_json(
         std::path::Path::new(&std::env::var("SECRETARY_CONFIG")?),
     )?;
