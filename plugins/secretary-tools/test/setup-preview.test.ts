@@ -1,5 +1,6 @@
 import {test,expect} from 'bun:test';
 import {setupApprovalDescription} from '../src/setup-preview';
+import {randomUUID} from 'node:crypto';
 function document(id:string){return {alias:'notes',id,readable:true,writable:false};}
 const digest='a'.repeat(64);
 test('native prompt includes the complete changed fields within the actual SDK limit',()=>{
@@ -17,4 +18,13 @@ test('one normal new Sheets view fits without hidden truncation',()=>{
 test('oversized diffs fail closed instead of truncating an owner decision',()=>{
  const after={spreadsheets:[],documents:Array.from({length:8},(_,index)=>({...document('x'.repeat(200)),alias:`doc${index}`}))};
  expect(()=>setupApprovalDescription({preview_digest:digest,before:null,after})).toThrow('SETUP_APPROVAL_PREVIEW_TOO_LARGE');
+});
+test('connection confirmation names the successful receipt and never claims a write test',()=>{
+ const operation_id=randomUUID(),check_id=randomUUID();
+ const before={check_id,read_test:'passed',write_test:'not_checked',checked_at:1800000000,owner_confirmation:'pending',confirmation_operation_id:null,target:{resource:{kind:'document',alias:'notes'},physical_id:'synthetic-doc',definition:digest},source_fingerprint:digest,error_code:null};
+ const after={...before,owner_confirmation:'confirmed',confirmation_operation_id:operation_id};
+ const text=setupApprovalDescription({operation_id,action:'confirm_source_check',preview_digest:digest,before,after});
+ expect(text).toContain(check_id);expect(text).toContain('synthetic-doc');expect(text).toContain('write untested');
+ expect(text.length).toBeLessThanOrEqual(512);
+ expect(()=>setupApprovalDescription({operation_id,action:'confirm_source_check',preview_digest:digest,before:{...before,read_test:'failed'},after})).toThrow('SETUP_INVALID_RESPONSE');
 });

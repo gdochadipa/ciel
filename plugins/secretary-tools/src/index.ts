@@ -9,7 +9,7 @@ import {createSecretary, secretaryModelText, reminderTools, secretaryToolNames, 
 import {taskToolNames,taskToolSchemas,taskToolDescriptions,isTaskTool,isTaskApprovalTool,taskToolInput} from './task-tool-specs.js';
 import {registerNativeTaskLifecycle} from './task-lifecycle.js';
 import {taskToolClient,TaskToolApprovals,executeTaskTool} from './task-tools.js';
-import {setupToolNames,setupToolSchemas,setupToolDescriptions,isSetupTool,setupToolClient,SetupApprovals,executeSetupTool} from './setup-tools.js';
+import {setupToolNames,setupToolSchemas,setupToolDescriptions,isSetupTool,setupToolClient,SetupApprovals,executeSetupTool,setupToolResult} from './setup-tools.js';
 // Tasks use native host composition; the legacy bridge cannot grant scope.
 const businessToolNames=[...secretaryToolNames,...taskToolNames];
 const allToolNames=[...businessToolNames,...setupToolNames];
@@ -105,7 +105,7 @@ function createTool(api:OpenClawPluginApi,context:OpenClawPluginToolContext,name
      if(isSetupTool(name)){
       const client=setupToolClient(api,invocation,signal);
       const data=await executeSetupTool(name,params,invocation,client,setupApprovalsFor(api));client.check();
-      const result={ok:true,data};return {content:[{type:'text',text:JSON.stringify(result)}],details:result};
+      return setupToolResult(name,params,data);
      }
      if(api.pluginConfig?.setupOnly===true)throw new Error('SETUP_PROFILE');
      if(isTaskTool(name)){

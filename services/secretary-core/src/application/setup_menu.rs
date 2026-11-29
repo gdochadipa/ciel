@@ -2,7 +2,11 @@
 use crate::domain::registry::Registry;
 use serde_json::{json, Value};
 
-pub(super) fn menu(registry: Option<&Registry>, active: Option<&Registry>) -> Value {
+pub(super) fn menu(
+    registry: Option<&Registry>,
+    active: Option<&Registry>,
+    checks_available: bool,
+) -> Value {
     let mut resources = vec![];
     if let Some(registry) = registry {
         for document in &registry.documents {
@@ -49,7 +53,7 @@ pub(super) fn menu(registry: Option<&Registry>, active: Option<&Registry>) -> Va
             {"action":"add_or_change","tool":"ciel_setup_preview","available":true},
             {"action":"remove","tool":"ciel_setup_preview","available":true},
             {"action":"request_activation","tool":"ciel_setup_preview","argument":"activate","available":true},
-            {"action":"check_google_access","available":active.is_some(),"workflow":"Use the matching registered docs_read or sheets_read tool within its existing read task, then report that resource's actual response.","reason":if active.is_some() {"bounded_read_required"} else {"source_runtime_not_admitted"}}
+            {"action":"check_google_access","tool":"ciel_setup_status","argument":"check","available":active.is_some()&&checks_available,"reason":if active.is_none() {"source_runtime_not_admitted"}else if checks_available {"bounded_read_required"}else{"source_checks_unavailable"}}
         ],
         "guidance":{
             "permissions":"Use saved choices. Google Editor access does not enlarge Ciel permissions.",

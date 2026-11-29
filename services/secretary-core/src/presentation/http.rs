@@ -96,8 +96,18 @@ impl AppState {
     /// # Errors
     /// Rejects legacy/duplicate attachment or invalid/conflicting operator tokens.
     pub fn with_read_tasks(
-        mut self,
+        self,
         ledger: impl crate::application::read_budget::ReadTaskLedger + 'static,
+        operator_token: String,
+    ) -> Result<Self, String> {
+        self.with_shared_read_tasks(Arc::new(ledger), operator_token)
+    }
+    /// Share one existing quota ledger with bounded diagnostic reads.
+    /// # Errors
+    /// Applies the same profile, owner-token and duplicate-attachment guards.
+    pub fn with_shared_read_tasks(
+        mut self,
+        ledger: Arc<dyn crate::application::read_budget::ReadTaskLedger>,
         operator_token: String,
     ) -> Result<Self, String> {
         if !self.bus.is_read_only()
@@ -111,7 +121,7 @@ impl AppState {
                     .into(),
             );
         }
-        self.read_tasks = Some(Arc::new(ledger));
+        self.read_tasks = Some(ledger);
         self.approval_token = operator_token.into();
         Ok(self)
     }

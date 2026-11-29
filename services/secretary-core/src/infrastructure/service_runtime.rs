@@ -494,14 +494,17 @@ async fn compose(
         }
     }
     .map_err(|_| "runtime_journal_failed")?;
-    let ledger = JournalReadTasks::open(
-        journal.clone(),
-        input.owner,
-        input.deployment_generation,
-        input.budget_policy.clone(),
-    )
-    .await
-    .map_err(|_| "runtime_budget_failed")?;
+    let ledger: std::sync::Arc<dyn crate::application::read_budget::ReadTaskLedger> =
+        std::sync::Arc::new(
+            JournalReadTasks::open(
+                journal.clone(),
+                input.owner,
+                input.deployment_generation,
+                input.budget_policy.clone(),
+            )
+            .await
+            .map_err(|_| "runtime_budget_failed")?,
+        );
     authority.check_runtime()?;
     let mut google = google_client(&input)?;
     let management = match (input.setup_transition, input.setup_key) {
@@ -515,6 +518,26 @@ async fn compose(
             google = google
                 .with_registration_policy(target.clone())
                 .map_err(|_| "setup_policy_invalid")?;
+            let scope = crate::domain::source_checks::ReadCheckScope::new(
+                input.owner.to_owned(),
+                transition.agent.clone(),
+                input.deployment_generation.to_owned(),
+                input.google_principal.to_owned(),
+            )
+            .map_err(|e| e.1)?;
+            let checks_store =
+                super::journal::source_checks::JournalReadChecks::open(journal.clone(), &scope)
+                    .await
+                    .map_err(|e| e.1)?;
+            let checks = crate::application::source_checks::SourceReadChecks::new(
+                scope,
+                std::sync::Arc::new(input.registry.clone()),
+                std::sync::Arc::new(google.clone()),
+                ledger.clone(),
+                std::sync::Arc::new(checks_store),
+                target.clone(),
+            )
+            .map_err(|e| e.1)?;
             let generation = uuid::Uuid::new_v4().to_string();
             let protocol = SetupProtocol::new(
                 key,
@@ -530,6 +553,8 @@ async fn compose(
                 std::sync::Arc::new(journal.clone()),
                 target,
             )
+            .map_err(|e| e.1)?
+            .with_read_checks(checks)
             .map_err(|e| e.1)?;
             Some((setup, protocol))
         }
@@ -548,7 +573,7 @@ async fn compose(
         input.operator_token.to_owned(),
     )
     .map_err(|_| "runtime_state_failed")?
-    .with_read_tasks(ledger, input.operator_token.to_owned())
+    .with_shared_read_tasks(ledger, input.operator_token.to_owned())
     .map_err(|_| "runtime_state_failed")?;
     state.bus = state
         .bus

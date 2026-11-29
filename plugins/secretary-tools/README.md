@@ -218,7 +218,7 @@ owner and command routing remain unqualified.
 only `ciel_setup_status`, `ciel_setup_preview` and `ciel_setup_apply`, and only to
 `setupAgentId`. The native module reads `setupKeyFile` outside the agent workspace,
 under current v2 owner authority; model arguments never supply paths/keys/actors.
-A current owner-only WhatsApp approval route, exact immutable preview and Core
+A current owner-only configured private approval route, exact immutable preview and Core
 approval ACK precede publication. The full changed resource diff must fit the
 SDK's 512-character approval description; oversized prompts fail closed.
 
@@ -227,3 +227,11 @@ writes, tasks, reminders, memory or qualification. Setup startup never construct
 a provider client. Use a newly verified 36-tool release and the [operator bootstrap](https://github.com/gdochadipa/ciel/blob/main/SETUP.md#bounded-native-setup).
 The production state/profile transition remains separate; preserve the setup
 journal and do not bypass source admission. See [protocol](../../contracts/registry-setup.md).
+
+Admitted management (`readOnlyRuntime:true`, `setupManagementEnabled:true`) also
+supports `ciel_setup_status {check:{kind,alias,view?}}`. This shares the existing
+read-task budget and returns only charged model text. The successful Core receipt
+can be acknowledged using `ciel_setup_preview {confirm_check:check_id}` and native
+apply approval. First ordinary reads wait for that confirmation; repeat checks do
+not reset it on unchanged targets. Google failure cannot be approved as a pass.
+Read evidence never proves write access. Protected writes remain unavailable.

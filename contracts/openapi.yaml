@@ -6891,7 +6891,7 @@
         },
         "required": [],
         "additionalProperties": false,
-        "description": "1\u20138 combined resources/removals; Core independently validates the complete read-only registry and bounded grid range."
+        "description": "1\u20138 combined resources/removals; Core independently validates saved permissions and bounded grid ranges. Saved write grants do not admit a write runtime."
       },
       "SetupCommand": {
         "oneOf": [
@@ -7017,6 +7017,44 @@
                 "items": {
                   "$ref": "#/components/schemas/SetupActivationResource"
                 }
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "action",
+              "resource"
+            ],
+            "properties": {
+              "action": {
+                "const": "check_access"
+              },
+              "resource": {
+                "$ref": "#/components/schemas/SetupActivationResource"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "action",
+              "operation_id",
+              "check_id"
+            ],
+            "properties": {
+              "action": {
+                "const": "preview_confirmation"
+              },
+              "operation_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "check_id": {
+                "type": "string",
+                "format": "uuid"
               }
             },
             "additionalProperties": false

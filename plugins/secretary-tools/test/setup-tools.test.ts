@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import type {OpenClawPluginToolContext} from 'openclaw/plugin-sdk/plugin-entry';
 import {createSetupClient,type SetupClient,type SetupCommand} from '../src/setup-client';
-import {SetupApprovals,executeSetupTool} from '../src/setup-tools';
+import {SetupApprovals,executeSetupTool,setupToolResult} from '../src/setup-tools';
 
 const secret='1'.repeat(64);
 function mac(...parts:Array<string|Uint8Array>):string {const h=createHmac('sha256',secret);for(const part of parts)h.update(part);return h.digest('hex');}
@@ -73,6 +73,18 @@ test('activation selects saved aliases without asking for permissions or publish
  expect(result.action).toBe('preview_activation');
  expect(commands).toHaveLength(1);
  expect(commands[0]).toMatchObject({action:'preview_activation',resources:[{kind:'document',alias:'notes'}]});
+});
+
+test('connection check returns only budgeted model text and confirmation uses a receipt ID',async()=>{
+ const h=host(),check=randomUUID(),commands:SetupCommand[]=[],result={ok:true,data:{check_id:check,read_test:'passed',write_test:'not_checked'}};
+ const wire={result,model_text:JSON.stringify(result)};
+ const client:SetupClient={check(){},async request(command){commands.push(command);return command.action==='check_access'?wire:{action:command.action};}};
+ const input={check:{kind:'document',alias:'notes'}};
+ const checked=await executeSetupTool('ciel_setup_status',input,h.context,client,new SetupApprovals());
+ expect(setupToolResult('ciel_setup_status',input,checked)).toEqual({content:[{type:'text',text:wire.model_text}],details:result});
+ expect(setupToolResult('ciel_setup_status',input,{budget_stop:true,result:{ok:false,error:{code:'read_task_required'}},model_text:''}).content).toEqual([]);
+ await executeSetupTool('ciel_setup_preview',{confirm_check:check},h.context,client,new SetupApprovals());
+ expect(commands.map(command=>command.action)).toEqual(['check_access','preview_confirmation']);
 });
 test('native resolution waits for successful Core approval ACK before apply',async()=>{
  const id=randomUUID(),digest='a'.repeat(64),h=host(),approvals=new SetupApprovals(),events:string[]=[];

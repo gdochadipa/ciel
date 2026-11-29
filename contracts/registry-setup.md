@@ -11,9 +11,9 @@ tools. Authoring metadata declares all 36. Defaults are off.
 
 ## Owner workflow
 
-- `ciel_setup_status {operation_id?,cursor?}` observes one persisted operation or
+- `ciel_setup_status {operation_id?,cursor?,check?}` observes one persisted operation or
   returns a permission menu page (at most 20 rows). Cursor and operation ID are
-  mutually exclusive. Cursors bind desired bytes and the admitted snapshot;
+  and check are mutually exclusive. Cursors bind desired bytes and the admitted snapshot;
   changed state rejects stale pagination. Resource IDs stay in the owner's context.
 - `ciel_setup_preview {resources?,remove?}` accepts 1–8 combined explicit changes.
   New resources use owner-selected `https://docs.google.com` URLs and aliases.
@@ -31,6 +31,15 @@ tools. Authoring metadata declares all 36. Defaults are off.
   activation request. It cannot mix new registrations/removals/permissions. The
   candidate retains still-registered admitted reads and adds only the selected
   saved access. No provider IO, privilege change or runtime start occurs.
+- In admitted management, `ciel_setup_status {check:{kind,alias,view?}}` performs
+  one actual read diagnostic of an admitted registered target. It shares the
+  operator-created active read task and cumulative budget with ordinary reads.
+  There is no model-selected task ID or counter reset. Sheets require one view
+  unless only one is registered. Setup-only cannot perform this command.
+- `ciel_setup_preview {confirm_check:"CORE_RECEIPT_UUID"}` prepares the owner's
+  acknowledgement of a successful recent read test, independently of activation
+  consent. Pass that operation to the same native apply workflow. Failed, stale,
+  superseded or rebound evidence cannot be confirmed as successful.
 - `ciel_setup_apply {operation_id}` requests native allow-once/deny approval of
   the stored immutable preview. Arguments cannot contain actors, decisions,
   paths, runtime qualification flags, keys or caller-chosen preview IDs.
@@ -83,9 +92,9 @@ response bytes in the same header. Invalid authentication has no signed response
 The client verifies status/body proof before decoding and permits no redirects or
 automatic command retry. Its aggregate request deadline is ten seconds.
 
-Private commands are Menu, Status, Preview/PreviewActivation with native-generated
-UUID/typed selection, Decide with stored digest/native decision, and Apply with ID
-only. An explicitly admitted read-only bus can attach configuration management;
+Private commands are Menu, Status, CheckAccess, Preview/PreviewActivation/
+PreviewConfirmation with native-generated UUID/typed selection or stored receipt,
+Decide with stored digest/native decision, and Apply with ID only. An explicitly admitted read-only bus can attach configuration management;
 other source profiles reject Setup. Setup-only rejects every business command
 and does not mount their routes. Successful envelopes are `{ok:true,data:...}`;
 errors contain only sanitized codes. Command success can still carry conflict,
@@ -153,12 +162,37 @@ pins state identity without retaining an unregistered runtime descriptor; existi
 protected descriptor checks are unchanged.
 
 The menu separates configured permission, admitted read snapshot, write testing
-and current connectivity. A current check uses normal bounded read tools and
-their task budget. Provider diagnostics expose finite status/category/guidance,
-never raw provider bodies; 403/404 explanations retain uncertainty. Writes retain
-the existing no-resend/reconciliation contract. Protected write admission,
-disposable write qualification and durable post-test owner confirmation are
-still pending; a saved read-write grant cannot pass read-only admission.
+and current connectivity. Provider diagnostics expose finite status/category/
+guidance, never raw provider bodies; 403/404 explanations retain uncertainty.
+Protected write admission and disposable write qualification remain pending;
+a saved read-write grant cannot pass read-only admission.
+
+### Durable read checks and owner confirmation
+
+CheckAccess reserves and claims ordinary read quota, reads only its chosen Doc or
+view, validates source identity/projection, rechecks saved scope and persists only
+UUID/time, target definition, source fingerprint or sanitized failure code. Source
+contents and credentials are not retained. The response emits only budget-settled
+model text; exhausted tasks stop before Google IO and repeat the stop silently.
+A fresh diagnostic failure can be reported without inventing an approval success.
+
+PreviewConfirmation references one successful current receipt, no older than
+fifteen minutes. Its immutable before/after, principal scope hash, target and
+fingerprint bind a Registry `confirm_source_check` operation. Approval cannot
+change a failed result into passed. Applying is committed before acknowledging;
+acknowledgement and its audit are one local transaction. Lost completion is
+resolved by inspecting that metadata, without another provider read or mutation.
+Restart preserves evidence and charged counters; another Google principal cannot
+reuse the old test/acknowledgement even when owner/agent are unchanged.
+
+Managed ordinary reads wait for this first successful-test acknowledgement.
+Diagnostic probes remain available within admitted scope and the existing read
+budget. The menu reports awaiting_confirmation until then. Later diagnostics
+update current read-test results independently of saved owner acknowledgement;
+unchanged targets need no repeated permission decision. Removing/rebinding or
+changing the read definition fences the old target before dispatch and delivery.
+Write grants remain independent; every read receipt reports write_test not_checked.
+The legacy profile and unmanaged read-only profile retain their existing gates.
 
 ## Operator boundaries and compatibility
 

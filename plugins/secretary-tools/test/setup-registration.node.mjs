@@ -4,6 +4,10 @@ import assert from 'node:assert/strict';
 import entry from '../dist/index.js';
 import {getToolPluginMetadata} from 'openclaw/plugin-sdk/tool-plugin';
 import {acceptanceHooks} from '../../../scripts/acceptance-hooks.mjs';
+import {createHmac,randomUUID} from 'node:crypto';
+import {mkdtemp,realpath,mkdir,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 
 test('setup profile exposes only three v2 factories for the selected agent',async()=>{
  const names=['ciel_setup_status','ciel_setup_preview','ciel_setup_apply'];
@@ -52,4 +56,81 @@ test('managed readonly profile retains business factories and scopes setup to th
  assert.equal((await tool.execute('test',{},new AbortController().signal)).details.error.code,'SETUP_UNSAFE_KEY');
  config.approvals.plugin.targets[0].channel='whatsapp';
  assert.equal((await tool.execute('test',{},new AbortController().signal)).details.error.code,'SETUP_PRIVATE_APPROVAL_ROUTE_REQUIRED');
+});
+
+async function connectionFixture() {
+ const directory=await realpath(await mkdtemp(join(tmpdir(),'ciel-sdk-source-check-')));
+ const workspace=join(directory,'workspace'),keyFile=join(directory,'setup.key');
+ await mkdir(workspace,{mode:0o700});
+ const key='2'.repeat(64);await writeFile(keyFile,key+'\n',{mode:0o600});
+ const proof=(...parts)=>{const h=createHmac('sha256',key);for(const part of parts)h.update(part);return h.digest('hex');};
+ const checkId=randomUUID(),generation=randomUUID(),events=[],hooks=acceptanceHooks(),tools=new Map();
+ const pluginConfig={owner:'owner',readOnlyRuntime:true,setupManagementEnabled:true,setupAgentId:'selected',setupChannel:'telegram',setupKeyFile:keyFile};
+ const config={plugins:{entries:{'secretary-tools':{enabled:true,config:pluginConfig}}},approvals:{plugin:{enabled:true,mode:'targets',agentFilter:['selected'],targets:[{channel:'telegram',to:'owner'}]}}};
+ const context={agentId:'selected',workspaceDir:workspace,sessionKey:'private-owner',sessionId:'incarnation',requesterSenderId:'owner',senderIsOwner:true,getRuntimeConfig(){return config;},assertInvocationCurrent(){}};
+ entry.register({pluginConfig,on:hooks.on,registerTool(factory,options){tools.set(options.name,factory.create(context));}});
+ const abort=new AbortController(),originalFetch=globalThis.fetch;
+ const before={check_id:checkId,target:{resource:{kind:'document',alias:'notes'},physical_id:'synthetic-doc',definition:'a'.repeat(64)},checked_at:Math.floor(Date.now()/1000),read_test:'passed',write_test:'not_checked',source_fingerprint:'b'.repeat(64),error_code:null,owner_confirmation:'pending',confirmation_operation_id:null};
+ let preview,stop=false,approve,started;
+ const acknowledgement=new Promise(resolve=>{approve=resolve;});
+ const decisionStarted=new Promise(resolve=>{started=resolve;});
+ globalThis.fetch=async(input,init)=>{
+  const url=new URL(String(input));assert.equal(url.origin,'http://127.0.0.1:8787');
+  if(url.pathname.endsWith('/challenge'))return Response.json({generation,proof:proof('ciel.setup.server.v1\0',generation,'\0','owner','\0','selected')});
+  assert.equal(url.pathname,'/v1/setup');assert.equal(typeof init.body,'string');
+  assert.equal(new Headers(init.headers).get('x-ciel-setup-proof'),proof('ciel.setup.request.v1\0',init.body));
+  const frame=JSON.parse(init.body),command=frame.command;events.push(command.action);
+  let data;
+  if(command.action==='check_access'){
+   assert.deepEqual(command.resource,{kind:'document',alias:'notes'});
+   const result=stop?{ok:false,error:{code:'read_task_required',retryable:false}}:{ok:true,data:before};
+   data={result,model_text:stop?'':JSON.stringify(result),...(stop?{budget_stop:true}:{})};
+  }else if(command.action==='preview_confirmation'){
+   assert.equal(command.check_id,checkId);
+   preview={resource_kind:'registry',action:'confirm_source_check',operation_id:command.operation_id,preview_digest:'c'.repeat(64),state:'previewed',expires_at:new Date(Date.now()+60000).toISOString(),before,after:{...before,owner_confirmation:'confirmed',confirmation_operation_id:command.operation_id}};
+   data=preview;
+  }else if(command.action==='status')data=preview;
+  else if(command.action==='decide'){
+   assert.equal(command.preview_digest,preview.preview_digest);started();await acknowledgement;
+   data={...preview,state:command.decision==='approve'?'approved':'rejected'};
+  }else if(command.action==='apply')data={...preview,state:'applied',check_confirmed:true};
+  else throw Error('Unexpected synthetic command');
+  const body=JSON.stringify({ok:true,data});
+  return new Response(body,{headers:{'x-ciel-setup-proof':proof('ciel.setup.response.v1\0',frame.nonce,'\0','200','\0',body)}});
+ };
+ return {checkId,events,hooks,context,signal:abort.signal,approve,decisionStarted,stop(){stop=true;},run(name,input){return tools.get(name).execute('synthetic',input,abort.signal);},async close(){globalThis.fetch=originalFetch;await rm(directory,{recursive:true,force:true});}};
+}
+
+test('built SDK connection check emits only budget-settled text and preserves silent stops',async()=>{
+ const f=await connectionFixture();try {
+  const result=await f.run('ciel_setup_status',{check:{kind:'document',alias:'notes'}});
+  assert.equal(result.details.ok,true,JSON.stringify(result.details));
+  assert.equal(result.details.data.read_test,'passed');
+  assert.equal(result.details.data.write_test,'not_checked');
+  assert.equal(result.content.length,1);
+  assert.deepEqual(JSON.parse(result.content[0].text),result.details);
+  f.stop();const stopped=await f.run('ciel_setup_status',{check:{kind:'document',alias:'notes'}});
+  assert.deepEqual(stopped.content,[]);assert.equal(stopped.details.error.code,'read_task_required');
+  assert.deepEqual(f.events,['check_access','check_access']);
+ } finally {await f.close();}
+});
+
+test('built SDK confirmation names the read receipt and waits for its exact approval ACK',async()=>{
+ const f=await connectionFixture();try {
+  const result=await f.run('ciel_setup_preview',{confirm_check:f.checkId});
+  assert.equal(result.details.ok,true,JSON.stringify(result.details));
+  const params={operation_id:result.details.data.operation_id};
+  const hook=await f.hooks.beforeToolCall({toolName:'ciel_setup_apply',params},{...f.context,abortSignal:f.signal,requester:{senderId:'owner',senderIsOwner:true}});
+  assert(hook.requireApproval,JSON.stringify(hook));
+  assert.equal(hook.requireApproval.title,'Confirm Ciel read-test result');
+  assert.match(hook.requireApproval.description,/read passed; write untested/);
+  assert(hook.requireApproval.description.includes(f.checkId));
+  const resolution=hook.requireApproval.onResolution('allow-once');
+  const applying=f.run('ciel_setup_apply',params);
+  await f.decisionStarted;
+  assert.deepEqual(f.events,['preview_confirmation','status','decide']);
+  assert.equal(f.events.includes('apply'),false);f.approve();await resolution;
+  const applied=await applying;assert.equal(applied.details.data.check_confirmed,true);
+  assert.deepEqual(f.events,['preview_confirmation','status','decide','apply']);
+ } finally {await f.close();}
 });

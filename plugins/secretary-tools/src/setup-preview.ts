@@ -1,5 +1,5 @@
 // The pinned Gateway limits approval descriptions to 512 characters. Never truncate.
-import {setupRecord} from './setup-client.js';
+import {setupRecord,SETUP_UUID} from './setup-client.js';
 function fail():never {throw new Error('SETUP_INVALID_RESPONSE');}
 function object(value:unknown):Record<string,unknown> {if(!setupRecord(value))fail();return value;}
 function keyed(value:unknown,key:string):Record<string,unknown> {
@@ -26,9 +26,34 @@ function difference(before:unknown,after:unknown,depth=0):unknown {
  }
  return {before:before??null,after:after??null};
 }
+function confirmationTarget(value:unknown):{kind:string;alias:string;view?:string;id:string;definition:string} {
+ const target=object(value),resource=object(target.resource);
+ if(Object.keys(target).some(key=>!['resource','physical_id','definition'].includes(key)))fail();
+ if(resource.kind!=='document'&&resource.kind!=='spreadsheet')fail();
+ if(Object.keys(resource).some(key=>!['kind','alias',...(resource.kind==='spreadsheet'?['view']:[])].includes(key)))fail();
+ if(typeof resource.alias!=='string'||!/^[A-Za-z0-9_-]{1,100}$/u.test(resource.alias)||typeof target.physical_id!=='string'||!/^[A-Za-z0-9_-]{1,200}$/u.test(target.physical_id)||typeof target.definition!=='string'||!/^[a-f0-9]{64}$/u.test(target.definition))fail();
+ if(resource.kind==='spreadsheet'&&(typeof resource.view!=='string'||!/^[A-Za-z0-9_-]{1,100}$/u.test(resource.view)))fail();
+ return {kind:resource.kind,alias:resource.alias,...(typeof resource.view==='string'?{view:resource.view}:{}),id:target.physical_id,definition:target.definition};
+}
+function confirmationDescription(preview:Record<string,unknown>):string {
+ const before=object(preview.before),after=object(preview.after);
+ const fields=['check_id','target','checked_at','read_test','write_test','source_fingerprint','error_code','owner_confirmation','confirmation_operation_id'];
+ if([before,after].some(value=>Object.keys(value).length!==fields.length||Object.keys(value).some(key=>!fields.includes(key))))fail();
+ if(typeof preview.operation_id!=='string'||!SETUP_UUID.test(preview.operation_id)||typeof before.check_id!=='string'||!SETUP_UUID.test(before.check_id)||before.read_test!=='passed'||before.write_test!=='not_checked'||before.error_code!==null||before.owner_confirmation!=='pending'||before.confirmation_operation_id!==null)fail();
+ if(typeof before.source_fingerprint!=='string'||!/^[a-f0-9]{64}$/u.test(before.source_fingerprint)||typeof before.checked_at!=='number'||!Number.isSafeInteger(before.checked_at)||before.checked_at<=0||before.checked_at>8640000000000)fail();
+ if(after.owner_confirmation!=='confirmed'||after.confirmation_operation_id!==preview.operation_id||['check_id','checked_at','read_test','write_test','source_fingerprint','error_code'].some(key=>after[key]!==before[key]))fail();
+ const target=confirmationTarget(before.target);
+ if(JSON.stringify(target)!==JSON.stringify(confirmationTarget(after.target)))fail();
+ return `Confirm read passed; write untested. No new access. Digest ${preview.preview_digest}\n${target.kind} ${target.alias}${target.view===undefined?'':`/${target.view}`}; file ${target.id}; test ${before.check_id}; checked ${new Date(before.checked_at*1000).toISOString()}`;
+}
 /** Full changed resource fields; unchanged registrations never consume prompt space. */
 export function setupApprovalDescription(preview:Record<string,unknown>):string {
  if(typeof preview.preview_digest!=='string'||!/^[a-f0-9]{64}$/u.test(preview.preview_digest))fail();
+ if(preview.action==='confirm_source_check'){
+  const description=confirmationDescription(preview);
+  if(description.length>512)throw new Error('SETUP_APPROVAL_PREVIEW_TOO_LARGE');
+  return description;
+ }
  const diff=difference(registry(preview.before),registry(preview.after));
  const purpose=preview.action==='request_source_activation'
   ? 'Authorize source activation request. Tests/review/start still required.'

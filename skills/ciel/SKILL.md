@@ -56,8 +56,7 @@ view selections. Use saved permissions; omit URLs and new permission choices.
 Then use the same native `ciel_setup_apply` approval workflow. An applied
 `activation_requested` means the request is recorded, not that Google was tested
 or a runtime started. Protected qualification/review/start must consume the exact
-request. Current protected startup supports reads; write activation and durable
-post-test confirmation remain unavailable. Explain that boundary when relevant.
+request. Current protected startup supports reads; protected write activation remains unavailable. Explain that boundary when relevant.
 When the menu already shows the requested access as admitted, use that access;
 prepare a new activation request only for a changed or inactive selection.
 
@@ -72,8 +71,20 @@ these labels are conversational choices, not invented slash commands.
 Show each resource's saved permission, tab/area where applicable, activation and
 test evidence. `admitted_snapshot` describes the protected admission snapshot;
 it does not prove that access is still available now. For Check access on an
-admitted resource, use its normal bounded read tool and existing read-task
-budget. Report the actual result and time. Setup-only mode cannot call Google.
+admitted resource, call `ciel_setup_status` with `check:{kind,alias,view?}` using
+saved selectors. Select one spreadsheet view. It spends existing read-task
+budget; `read_task_required` needs the operator to open a task, never a new model
+ID or reset. Report the actual result and test time. Setup-only cannot call Google.
+
+After a successful test with owner_confirmation pending, explain the result and
+ask the owner to confirm the tested resource matches their intent. Prepare
+`ciel_setup_preview` with only `confirm_check:check_id`, then use native
+`ciel_setup_apply`. Failed tests cannot be confirmed as success. Inspect applied
+check_confirmed separately from registration/activation_requested. Ordinary
+managed reads wait for this acknowledgement. If owner_confirmation is already
+confirmed, reuse it; later diagnostics do not require another permission decision.
+For uncertain acknowledgement, inspect the same operation_id without a new read.
+A rebound target, changed read scope or principal requires new matching evidence.
 
 For a provider error, tell the owner which action/resource failed, the observed
 HTTP status or timeout/connection category, and the safe guidance returned by

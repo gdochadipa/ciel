@@ -8,6 +8,8 @@ pub mod setup;
 mod setup_menu;
 pub mod sheets_search;
 pub mod sheets_summary;
+pub mod source_checks;
+mod source_gate;
 pub mod tabs;
 pub mod writes;
 

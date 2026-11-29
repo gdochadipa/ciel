@@ -106,19 +106,23 @@ views per spreadsheet); menu results are paginated.
 ### Connection checks and recovery
 
 Ask **“Check access to my registered resource.”** In an admitted read runtime the
-agent uses an ordinary bounded read and reports its actual result; setup-only
+agent uses `ciel_setup_status` with `check` and a saved alias/view, then reports
+the actual result and test time; setup-only
 mode has no Google access. A menu admission snapshot is not a fresh connectivity
 check. For failures the agent reports safe Google status/cause categories and
 helps check sharing, the selected account/API or network. HTTP 403/404 can have
 several causes. Credentials stay in protected host files, outside chat.
 
 Write permission saved in setup is a request, not evidence of a successful write.
-The current protected runtime admits reads only. Write admission, approved
-disposable-target testing and durable post-test owner confirmation still require
-implementation. The agent should help choose a test target when that capability
-is available and show the exact change before approval. After actual successful
-tests, confirm that the resource/result match your intent. Never treat a failed
-test as successful merely because a user confirmed a message.
+The current protected runtime admits reads only. After a successful test, the
+agent presents a separate native confirmation naming the tested resource/result.
+This saves your acknowledgement and permits managed ordinary reads. An unchanged
+resource keeps that decision across restart and later access checks. A failed
+test cannot be confirmed as success. Tests share the existing operator-created
+read task and its budget; if no task is active, ask the operator to open one.
+Write admission and approved disposable-target testing still require implementation.
+The agent can help choose a test target when that capability is available and
+must show the exact change before approval.
 
 ### Controlled read-runtime transition
 

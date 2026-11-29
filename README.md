@@ -121,6 +121,7 @@ The permission menu reuses saved per-resource read/read-write choices, records
 source activation requests separately, and reports safe provider diagnostics.
 Protected read admission can explicitly adopt setup history and retain budget
 accounting; desired additions remain separate from admitted access. Production
-write activation and post-test owner confirmation are still pending. Package
-verification does not prove live
+write activation remains pending. Managed read checks share the existing budget;
+successful-test owner acknowledgement is retained across restarts and gates the
+first ordinary read. Package verification does not prove live
 owner approval, Google access or source activation.

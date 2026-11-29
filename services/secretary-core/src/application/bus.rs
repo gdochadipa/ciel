@@ -91,6 +91,12 @@ impl CommandBus {
             return Err("setup management requires the same admitted read-only owner".into());
         }
         setup.active_registry = Some(self.registry.clone());
+        if let Some(checks) = &setup.read_checks {
+            self.source = Arc::new(super::source_gate::ConfirmedSource {
+                source: self.source.clone(),
+                checks: checks.clone(),
+            });
+        }
         self.setup = Some(Arc::new(setup));
         Ok(self)
     }

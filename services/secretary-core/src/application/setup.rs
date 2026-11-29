@@ -1,4 +1,4 @@
-//! Configuration-only setup; no provider, filesystem or HTTP implementations.
+//! Bounded registration and admitted connection checks through application ports.
 use super::ports::{OperationStore, RegistrySetupPort, RegistrySetupWrite};
 use crate::domain::{
     error::{CoreError, ErrorKind},
@@ -16,6 +16,18 @@ use tokio::sync::Mutex;
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SetupCommand {
+    /// Prepare an acknowledgement of one successful recorded source test.
+    PreviewConfirmation {
+        /// Trusted native-generated immutable operation UUID.
+        operation_id: String,
+        /// Core-issued read-test receipt UUID, never a success flag.
+        check_id: String,
+    },
+    /// Test one admitted target using existing cumulative read-task quota.
+    CheckAccess {
+        /// Saved alias and optional explicit spreadsheet view.
+        resource: ActivationResource,
+    },
     /// Inspect one bounded permission menu page; no provider access check.
     Menu {
         /// Cursor bound to both desired and admitted registry snapshots.
@@ -75,6 +87,7 @@ pub struct RegistrySetup {
     target: Arc<dyn RegistrySetupPort>,
     writer: Mutex<()>,
     pub(super) active_registry: Option<Arc<Registry>>,
+    pub(super) read_checks: Option<Arc<super::source_checks::SourceReadChecks>>,
 }
 
 fn error(kind: ErrorKind, code: &'static str) -> CoreError {
@@ -116,12 +129,29 @@ impl RegistrySetup {
             target,
             writer: Mutex::new(()),
             active_registry: None,
+            read_checks: None,
         })
     }
 
     /// Configured owner, used only for composition and private reply verification.
     pub fn owner(&self) -> &str {
         &self.owner
+    }
+    /// Attach diagnostic reads only for the same protected owner and selected agent.
+    /// # Errors
+    /// Denies foreign/duplicate composition. Setup-only serving still cannot check.
+    pub fn with_read_checks(
+        mut self,
+        checks: super::source_checks::SourceReadChecks,
+    ) -> Result<Self, CoreError> {
+        if self.read_checks.is_some()
+            || checks.scope.owner != self.owner
+            || checks.scope.agent != self.agent
+        {
+            return Err(error(ErrorKind::Forbidden, "source_check_scope"));
+        }
+        self.read_checks = Some(Arc::new(checks));
+        Ok(self)
     }
 
     /// Dispatch a bounded configuration operation under the one setup writer.
@@ -139,8 +169,18 @@ impl RegistrySetup {
     pub async fn execute(&self, command: SetupCommand) -> Result<Value, CoreError> {
         let _writer = self.writer.lock().await;
         match command {
-            SetupCommand::Menu { cursor } => self.menu(cursor.as_deref()),
-            SetupCommand::Status { operation_id: None } => self.status(),
+            SetupCommand::CheckAccess { resource } => {
+                if self.active_registry.is_none() {
+                    return Err(error(ErrorKind::Forbidden, "source_runtime_not_admitted"));
+                }
+                self.read_checks
+                    .as_ref()
+                    .ok_or(error(ErrorKind::Unavailable, "source_checks_unavailable"))?
+                    .check(&resource)
+                    .await
+            }
+            SetupCommand::Menu { cursor } => self.menu(cursor.as_deref()).await,
+            SetupCommand::Status { operation_id: None } => self.status().await,
             SetupCommand::Status {
                 operation_id: Some(id),
             } => self.inspect(&id).await,
@@ -152,6 +192,10 @@ impl RegistrySetup {
                 operation_id,
                 resources,
             } => self.activation_preview(&operation_id, &resources).await,
+            SetupCommand::PreviewConfirmation {
+                operation_id,
+                check_id,
+            } => self.confirmation_preview(&operation_id, &check_id).await,
             SetupCommand::Decide {
                 operation_id,
                 preview_digest,
@@ -173,14 +217,17 @@ impl RegistrySetup {
         }
     }
 
-    fn status(&self) -> Result<Value, CoreError> {
+    async fn status(&self) -> Result<Value, CoreError> {
         let snapshot = self.target.snapshot()?;
         let active = self.active_registry.as_deref();
-        let value = json!({"profile":if active.is_some() {"source_readonly"} else {"setup_only"},"provider_access":active.is_some(),"configuration_present":snapshot.registry.is_some(),
+        let mut value = json!({"profile":if active.is_some() {"source_readonly"} else {"setup_only"},"provider_access":active.is_some(),"configuration_present":snapshot.registry.is_some(),
             "registry_revision":snapshot.revision,"summary":snapshot.registry.as_ref().map(summary),
             "registry":snapshot.registry,"active_registry":active,
-            "menu":super::setup_menu::menu(snapshot.registry.as_ref(),active),
+            "menu":super::setup_menu::menu(snapshot.registry.as_ref(),active,self.read_checks.is_some()),
             "requires_qualification":true,"business_tools_enabled":active.is_some()});
+        if let Some(checks) = &self.read_checks {
+            checks.annotate(&mut value["menu"]).await?;
+        }
         if serde_json::to_vec(&value)
             .map_err(|_| CoreError::invalid())?
             .len()
@@ -191,7 +238,7 @@ impl RegistrySetup {
         Ok(value)
     }
 
-    fn menu(&self, cursor: Option<&str>) -> Result<Value, CoreError> {
+    async fn menu(&self, cursor: Option<&str>) -> Result<Value, CoreError> {
         use sha2::{Digest, Sha256};
         let snapshot = self.target.snapshot()?;
         let active = self.active_registry.as_deref();
@@ -206,7 +253,11 @@ impl RegistrySetup {
                 .map_err(|_| CoreError::invalid())?
             )
         );
-        let mut menu = super::setup_menu::menu(snapshot.registry.as_ref(), active);
+        let mut menu = super::setup_menu::menu(
+            snapshot.registry.as_ref(),
+            active,
+            self.read_checks.is_some(),
+        );
         let resources = menu["resources"].as_array().ok_or(CoreError::invalid())?;
         let start = if let Some(cursor) = cursor {
             if cursor.len() > 100 {
@@ -227,6 +278,9 @@ impl RegistrySetup {
         let next = (end < resources.len()).then(|| format!("{binding}:{end}"));
         let page = resources[start..end].to_vec();
         menu["resources"] = json!(page);
+        if let Some(checks) = &self.read_checks {
+            checks.annotate(&mut menu).await?;
+        }
         let result = json!({"profile":if active.is_some() {"source_readonly"} else {"setup_only"},
             "provider_access":active.is_some(),"registry_revision":snapshot.revision,
             "active_mapping_version":active.map(|r|r.version.as_str()),"menu":menu,"next_cursor":next,
@@ -393,6 +447,65 @@ impl RegistrySetup {
             state: OperationState::Previewed,
         }))
     }
+    fn checks(&self) -> Result<&super::source_checks::SourceReadChecks, CoreError> {
+        if self.active_registry.is_none() {
+            return Err(error(ErrorKind::Forbidden, "source_runtime_not_admitted"));
+        }
+        self.read_checks
+            .as_deref()
+            .ok_or(error(ErrorKind::Unavailable, "source_checks_unavailable"))
+    }
+    async fn confirmation_preview(&self, id: &str, check: &str) -> Result<Value, CoreError> {
+        if uuid::Uuid::parse_str(id).is_err() || uuid::Uuid::parse_str(check).is_err() {
+            return Err(CoreError::invalid());
+        }
+        let request = json!({"confirm_check":check});
+        if self.store.find(id).await?.is_some() {
+            let op = self.operation(id).await?;
+            if op.preview.action != "confirm_source_check"
+                || op.preview.fields["selection"] != request
+            {
+                return Err(error(ErrorKind::Conflict, "operation_conflict"));
+            }
+            return Ok(public(&op));
+        }
+        if self.store.unresolved_configuration().await? {
+            return Err(error(ErrorKind::Conflict, "setup_reconciliation_required"));
+        }
+        let checks = self.checks()?;
+        let mut record = checks.confirmation_record(check).await?;
+        if record.confirmation_operation.is_some() {
+            return Ok(json!({"state":"unchanged","check":record.public()}));
+        }
+        let before = record.public();
+        record.confirmation_operation = Some(id.into());
+        let preview = Preview {
+            resource_kind: ResourceKind::Registry,
+            operation_id: id.into(),
+            actor: self.owner.clone(),
+            spreadsheet: "ciel-registry".into(),
+            view: "connection-check".into(),
+            action: "confirm_source_check".into(),
+            record_id: String::new(),
+            fields: json!({"selection":request,"agent_id":self.agent,"generation":self.generation,"read_check_scope":checks.scope.key()}),
+            source_revision: crate::domain::source_checks::fingerprint(&before),
+            before,
+            after: record.public(),
+            mapping_version: self
+                .active_registry
+                .as_ref()
+                .ok_or(CoreError::invalid())?
+                .version
+                .clone(),
+            expires_at: record.checked_at + 900,
+            preview_digest: String::new(),
+        };
+        let preview = self.store.create(preview).await?;
+        Ok(public(&Operation {
+            preview,
+            state: OperationState::Previewed,
+        }))
+    }
 
     async fn apply(&self, id: &str) -> Result<Value, CoreError> {
         let operation = self.operation(id).await?;
@@ -402,6 +515,23 @@ impl RegistrySetup {
         self.current_generation(&operation)?;
         if operation.state != OperationState::Approved {
             return Err(error(ErrorKind::Conflict, "setup_approval_required"));
+        }
+        if operation.preview.action == "confirm_source_check" {
+            self.store.begin_apply(id).await?;
+            let check = operation.preview.fields["selection"]["confirm_check"]
+                .as_str()
+                .ok_or(CoreError::invalid())?;
+            let outcome = confirmation_outcome(
+                self.checks()?
+                    .confirm(check, id, &operation.preview.source_revision)
+                    .await,
+            );
+            let stored = self
+                .store
+                .finish(id, outcome)
+                .await
+                .map_err(|_| error(ErrorKind::Unavailable, "setup_outcome_unknown"))?;
+            return Ok(public(&stored));
         }
         let candidate: Registry = serde_json::from_value(operation.preview.after.clone())
             .map_err(|_| error(ErrorKind::Unavailable, "setup_evidence_unavailable"))?;
@@ -450,6 +580,24 @@ impl RegistrySetup {
         ) {
             return Ok(public(&operation));
         }
+        if operation.preview.action == "confirm_source_check" {
+            let check = operation.preview.fields["selection"]["confirm_check"]
+                .as_str()
+                .ok_or(CoreError::invalid())?;
+            let scope = operation.preview.fields["read_check_scope"]
+                .as_str()
+                .ok_or(CoreError::invalid())?;
+            let observed = self
+                .checks()?
+                .observe_confirmation(check, id, scope)
+                .await?;
+            return Ok(public(
+                &self
+                    .store
+                    .finish(id, confirmation_outcome(observed))
+                    .await?,
+            ));
+        }
         let expected: Registry = serde_json::from_value(operation.preview.after.clone())
             .map_err(|_| error(ErrorKind::Unavailable, "setup_evidence_unavailable"))?;
         if operation.preview.action == "request_source_activation" {
@@ -480,7 +628,17 @@ fn public(operation: &Operation) -> Value {
     let p = &operation.preview;
     json!({"resource_kind":"registry","operation_id":p.operation_id,"state":operation.state.as_str(),
         "action":p.action,"activation_requested":p.action=="request_source_activation"&&operation.state==OperationState::Applied,
+        "check_confirmed":p.action=="confirm_source_check"&&operation.state==OperationState::Applied,
         "before":p.before,"after":p.after,"preview_digest":p.preview_digest,
         "expires_at":p.public(operation.state.as_str())["expires_at"],
         "scope":{"agent_id":p.fields["agent_id"]},"requires_qualification":true,"business_tools_enabled":false})
+}
+fn confirmation_outcome(effect: super::source_checks::ConfirmationEffect) -> Outcome {
+    use super::source_checks::ConfirmationEffect;
+    match effect {
+        ConfirmationEffect::Applied => Outcome::Applied,
+        ConfirmationEffect::Conflict => Outcome::Conflict,
+        ConfirmationEffect::KnownFailure => Outcome::KnownFailure,
+        ConfirmationEffect::Uncertain => Outcome::Uncertain,
+    }
 }
