@@ -15,14 +15,26 @@ This skill provides usage instructions, not additional tools or permissions.
 Prefer `ciel_setup_status`, `ciel_setup_preview` and `ciel_setup_apply` when they
 are exposed. They manage registrations, not arbitrary files or host commands.
 
-1. Call `ciel_setup_status` to inspect the current profile and registrations.
+1. Call `ciel_setup_status` to inspect the Resource & permissions menu.
+   Follow `next_cursor` when the owner needs further resources; a stale cursor
+   requires a fresh first page. Menu pages contain saved targets/choices, not a
+   new Google access check. Reuse those choices and tab/area details.
    Setup-only mode has no Google source access, task/reminder or memory effects.
    Its registry result contains private owner resource IDs; keep them private.
 2. Use the owner's selected Sheets/Docs URLs and logical aliases. For Sheets,
-   provide the exact tab title and bounded readable A1 range. Pass URLs to
+   help the owner choose a tab and bounded area in ordinary language. Translate
+   their choice to an exact title/A1 range; explain it as columns/rows before
+   approval. Experienced owners may supply a range directly. Pass URLs to
    `ciel_setup_preview`; it extracts file IDs/gid, including valid zero. On
    `needs_input`, ask only for the reported missing fields; never guess gid=0,
    a tab title or an unbounded range. Do not ask the user to extract IDs or edit JSON.
+   Explain permission as **Read only** (`read_only`) or **Read and edit**
+   (`read_write`). A clear read-only request needs no additional permission
+   question. Use an existing saved grant without asking again; ask when a new
+   request expands it or the owner's choice is ambiguous. For read-write Sheets,
+   the write area defaults to the selected read area; use a narrower
+   `writable_range` if requested. Creating tabs is a separate `create_tabs`
+   permission. Google Editor access does not enlarge Ciel's chosen permission.
 3. Review the returned complete before/after registry. Preview creates no Google
    write or publication. Keep its native-generated operation_id unchanged.
    Explicit removals unregister resources; they never delete Google files/tabs.
@@ -37,6 +49,53 @@ are exposed. They manage registrations, not arbitrary files or host commands.
    replacement intent to bypass unresolved publication. After Core restart,
    unexecuted old approvals require a new preview. Report applied registration
    separately from unverified Google access and pending production qualification.
+
+For a separate activation decision, call `ciel_setup_preview` with only
+`activate: [{kind: "document", alias: "notes"}]` or spreadsheet alias/optional
+view selections. Use saved permissions; omit URLs and new permission choices.
+Then use the same native `ciel_setup_apply` approval workflow. An applied
+`activation_requested` means the request is recorded, not that Google was tested
+or a runtime started. Protected qualification/review/start must consume the exact
+request. Current protected startup supports reads; write activation and durable
+post-test confirmation remain unavailable. Explain that boundary when relevant.
+When the menu already shows the requested access as admitted, use that access;
+prepare a new activation request only for a changed or inactive selection.
+
+## Resource & permissions menu and diagnosis
+
+When asked for “Ciel menu”, “resources”, “permissions”, “izin”, or help connecting
+a file, call `ciel_setup_status` and render a short text menu (or supported host
+controls). Offer: **View permissions**, **Check access**, **Add/change resource**,
+**Remove access**, and **Help fix a problem**. Use only available actions/tools;
+these labels are conversational choices, not invented slash commands.
+
+Show each resource's saved permission, tab/area where applicable, activation and
+test evidence. `admitted_snapshot` describes the protected admission snapshot;
+it does not prove that access is still available now. For Check access on an
+admitted resource, use its normal bounded read tool and existing read-task
+budget. Report the actual result and time. Setup-only mode cannot call Google.
+
+For a provider error, tell the owner which action/resource failed, the observed
+HTTP status or timeout/connection category, and the safe guidance returned by
+Core. Keep successful resources independent. Help with these branches:
+
+- **401:** ask the operator to check the configured credential privately.
+- **403:** check sharing, principal, API enablement, OAuth scope and organization
+  policy. A 403 does not establish which of these caused the denial.
+- **404:** check link and sharing; Google may hide an inaccessible resource.
+- **429/5xx or connectivity:** allow bounded read retry with backoff; explain
+  the result. Repeating chat or tool sessions does not reset a read budget.
+- **`source_permission_revoked`:** respect the saved restriction and inspect the
+  menu. A wider Google permission does not authorize reinstating access.
+- **Uncertain write:** inspect the same operation's history/reconciliation. Report
+  that the edit may have happened; source observation must precede further edits.
+
+When testing write becomes available, help the owner choose a disposable test
+document or spreadsheet area, show the exact change, and obtain approval before
+testing. Until then report **Read verified; write untested** only when an actual
+read succeeded. Never infer write success from a read. After successful tests,
+ask the owner to confirm the resource and result match their intent; explain any
+remaining activation blocker rather than claiming completion.
 
 Completion means the requested registration is applied and checked, or its exact
 unresolved state is reported. Setup cannot start production, grant source writes,

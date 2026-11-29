@@ -17,6 +17,7 @@ pub mod registry_diff;
 pub mod service_config;
 pub mod setup;
 pub mod sheets_summary;
+pub mod source_activation;
 pub mod tabs;
 pub mod write_model;
 pub mod write_task;

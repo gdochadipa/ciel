@@ -50,7 +50,8 @@ export async function runAcceptance(coreUrl:string,scenario:string) {
   assert(Date.now()-started<7000,'Bridge timeout exceeded bounded allowance');
  } else if(scenario==='error'||scenario==='drift') {
   const failure=await bridge.execute('sheets_read',{spreadsheet:'wedding-demo',view:'wedding_costs'},owner) as any;
-  assert.equal(failure.ok,false);assert.equal(failure.error.code,scenario==='error'?'provider_unavailable':'schema_drift');
+  assert.equal(failure.ok,false);assert.equal(failure.error.code,scenario==='error'?'google_http_503':'schema_drift');
+  if(scenario==='error')assert.equal(failure.error.diagnostic.http_status,503);
  } else if(scenario==='writes') {
   const {runWriteAcceptance}=await import('./acceptance-writes');
   await runWriteAcceptance(coreUrl,process.env.SECRETARY_ACCEPTANCE_PROVIDER_URL??'');

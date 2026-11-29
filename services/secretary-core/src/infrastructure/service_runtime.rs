@@ -138,6 +138,10 @@ pub struct RuntimeInputs<'a> {
     pub deployment_generation: &'a str,
     /// Protected state directory; preparation does not open a journal.
     pub state_directory: &'a Path,
+    /// Explicit setup adoption selector covered by the protected effective binding.
+    pub setup_transition: Option<&'a crate::domain::service_config::SetupTransition>,
+    /// Private setup protocol key, only after protected metadata/secret validation.
+    pub setup_key: Option<&'a str>,
 }
 
 impl ReadOnlyRuntimeSnapshot {
@@ -196,7 +200,25 @@ impl ReadOnlyRuntimeSnapshot {
         let credentials = snapshot
             .files
             .read_private(&manifest.google_credentials_file, 65_536)?;
-        let secrets = RuntimeSecrets::decode(&owner, &core, &operator, &credentials)?;
+        let mut secrets = RuntimeSecrets::decode(&owner, &core, &operator, &credentials)?;
+        if let Some(path) = manifest
+            .setup_transition
+            .as_ref()
+            .and_then(|t| t.management_key_file.as_deref())
+        {
+            let raw = snapshot.files.read_private(path, 66)?;
+            let key = text(&raw, 64).ok_or("setup_key_invalid")?;
+            if key.len() != 64
+                || !key
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                || key == secrets.core_token
+                || key == secrets.operator_token
+            {
+                return Err("setup_key_invalid");
+            }
+            secrets.setup_key = Some(key);
+        }
         let budget: ReadBudgetPolicy = config::decode(
             &snapshot
                 .files
@@ -249,6 +271,8 @@ impl ReadOnlyRuntimeSnapshot {
             google_key: &self.secrets.google_key,
             deployment_generation: &manifest.deployment_generation,
             state_directory: Path::new(&manifest.state_directory),
+            setup_transition: manifest.setup_transition.as_ref(),
+            setup_key: self.secrets.setup_key.as_deref(),
         })
     }
 }
@@ -292,9 +316,9 @@ pub fn start(args: &[std::ffi::OsString]) -> i32 {
                 let listener = tokio::net::TcpListener::bind("127.0.0.1:8787")
                     .await
                     .map_err(|_| "runtime_listener_failed")?;
-                let state = compose(authority.clone()).await?;
+                let app = compose(authority.clone()).await?;
                 authority.check_runtime()?;
-                axum::serve(listener, crate::router(state))
+                axum::serve(listener, app)
                     .await
                     .map_err(|_| "runtime_serve_failed")
             })
@@ -445,15 +469,30 @@ fn google_client(input: &RuntimeInputs<'_>) -> Result<super::google::GoogleClien
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 async fn compose(
     authority: std::sync::Arc<ReadOnlyRuntimeAuthority>,
-) -> Result<crate::AppState, &'static str> {
+) -> Result<axum::Router, &'static str> {
     use super::journal::{read_budget::JournalReadTasks, Journal};
     let input = authority.inputs()?;
-    let journal = Journal::open_read_only_bound(
-        input.state_directory,
-        input.owner,
-        input.deployment_generation,
-    )
-    .await
+    let journal = match input.setup_transition {
+        Some(transition) => {
+            Journal::open_read_only_from_setup(
+                input.state_directory,
+                input.owner,
+                input.deployment_generation,
+                &transition.agent,
+                &transition.operation_id,
+                input.registry,
+            )
+            .await
+        }
+        None => {
+            Journal::open_read_only_bound(
+                input.state_directory,
+                input.owner,
+                input.deployment_generation,
+            )
+            .await
+        }
+    }
     .map_err(|_| "runtime_journal_failed")?;
     let ledger = JournalReadTasks::open(
         journal.clone(),
@@ -464,7 +503,39 @@ async fn compose(
     .await
     .map_err(|_| "runtime_budget_failed")?;
     authority.check_runtime()?;
-    let google = google_client(&input)?;
+    let mut google = google_client(&input)?;
+    let management = match (input.setup_transition, input.setup_key) {
+        (Some(transition), Some(key)) => {
+            use super::{setup_protocol::SetupProtocol, setup_registry::SetupRegistry};
+            use crate::application::setup::RegistrySetup;
+            let target = std::sync::Arc::new(
+                SetupRegistry::open_transient(input.state_directory)
+                    .map_err(|_| "setup_registry_unavailable")?,
+            );
+            google = google
+                .with_registration_policy(target.clone())
+                .map_err(|_| "setup_policy_invalid")?;
+            let generation = uuid::Uuid::new_v4().to_string();
+            let protocol = SetupProtocol::new(
+                key,
+                generation.clone(),
+                input.owner.to_owned(),
+                transition.agent.clone(),
+            )
+            .map_err(|e| e.1)?;
+            let setup = RegistrySetup::new(
+                input.owner.to_owned(),
+                transition.agent.clone(),
+                generation,
+                std::sync::Arc::new(journal.clone()),
+                target,
+            )
+            .map_err(|e| e.1)?;
+            Some((setup, protocol))
+        }
+        (_, None) => None,
+        _ => return Err("setup_policy_invalid"),
+    };
     let mut state = crate::AppState::new_read_only(
         input.registry.clone(),
         input.core_token.to_owned(),
@@ -483,8 +554,23 @@ async fn compose(
         .bus
         .with_runtime_authority(authority.clone())
         .map_err(|_| "runtime_state_failed")?;
+    let protocol = if let Some((setup, protocol)) = management {
+        state.bus = state
+            .bus
+            .with_setup_management(setup)
+            .map_err(|_| "setup_policy_invalid")?;
+        Some(protocol)
+    } else {
+        None
+    };
     authority.check_runtime()?;
-    Ok(state)
+    let bus = state.bus.clone();
+    let app = crate::router(state);
+    Ok(if let Some(protocol) = protocol {
+        app.merge(crate::presentation::setup_http::router(bus, protocol))
+    } else {
+        app
+    })
 }
 
 struct RuntimeSecrets {
@@ -493,6 +579,7 @@ struct RuntimeSecrets {
     operator_token: String,
     google_principal: String,
     google_key: EncodingKey,
+    setup_key: Option<String>,
 }
 
 impl RuntimeSecrets {
@@ -520,6 +607,7 @@ impl RuntimeSecrets {
             operator_token,
             google_principal: account.client_email,
             google_key,
+            setup_key: None,
         })
     }
 }

@@ -101,3 +101,23 @@ lifecycle. The record lists plugin authority, host footprint, native memory,
 approval, scheduler, delivery and provider writes as unchecked. Local fixtures
 exercise compatibility and denial paths. Target qualification and service
 activation are separate operator actions.
+
+For a setup-bound journal, the protected manifest must explicitly include
+`setup_transition` with the selected owner agent, an applied
+`request_source_activation` operation ID and `management_key_file`. Bind the
+exact activation after-image as the protected registry. This selector and the
+private Core setup-key file authority enter qualification/review/start binding;
+old manifests retain their original binding format. The key is opened only in
+protected runtime preparation, must be 64 lowercase hex ASCII (one optional final
+newline), and must differ from business/operator tokens. It grants configuration
+management, never source write authority.
+
+Adoption preserves setup operations, audit and owner/agent identity, and attaches
+the existing owner/generation read-budget ledger without clearing counters.
+Fresh reviewed snapshots can advance within that same scope; an older adopted
+activation request cannot silently replace the current one. Setup-only and
+unselected legacy/read-only opens cannot adopt source state. With the protected
+management key, configuration routes and source routes share one process and
+authenticated bus while source targets remain the admitted immutable snapshot.
+Saved revocation/narrowing is checked before source dispatch and result delivery.
+The read-only gate still rejects every write grant, including saved setup requests.

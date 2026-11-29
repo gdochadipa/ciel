@@ -44,10 +44,21 @@
         "type": "boolean",
         "default": false
       },
+      "setupManagementEnabled": {
+        "type": "boolean",
+        "default": false
+      },
       "setupAgentId": {
         "type": "string",
         "minLength": 1,
         "maxLength": 256
+      },
+      "setupChannel": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+        "default": "whatsapp"
       },
       "setupKeyFile": {
         "type": "string",

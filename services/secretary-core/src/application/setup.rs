@@ -5,6 +5,7 @@ use crate::domain::{
     operation::{Operation, OperationState, Outcome, Preview, ResourceKind},
     registry::Registry,
     setup::RegistrySelection,
+    source_activation::ActivationResource,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -15,6 +16,11 @@ use tokio::sync::Mutex;
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SetupCommand {
+    /// Inspect one bounded permission menu page; no provider access check.
+    Menu {
+        /// Cursor bound to both desired and admitted registry snapshots.
+        cursor: Option<String>,
+    },
     /// Observe configuration or one operation without repeating publication.
     Status {
         /// An optional previously issued setup operation ID.
@@ -26,6 +32,13 @@ pub enum SetupCommand {
         operation_id: String,
         /// Finite typed resource changes.
         selection: RegistrySelection,
+    },
+    /// Request source activation separately from registration; no provider access.
+    PreviewActivation {
+        /// Native-generated immutable request identity.
+        operation_id: String,
+        /// Only saved resource aliases/views, never new permissions or targets.
+        resources: Vec<ActivationResource>,
     },
     /// Record the captured native owner decision for one exact preview.
     Decide {
@@ -61,6 +74,7 @@ pub struct RegistrySetup {
     store: Arc<dyn OperationStore>,
     target: Arc<dyn RegistrySetupPort>,
     writer: Mutex<()>,
+    pub(super) active_registry: Option<Arc<Registry>>,
 }
 
 fn error(kind: ErrorKind, code: &'static str) -> CoreError {
@@ -101,6 +115,7 @@ impl RegistrySetup {
             store,
             target,
             writer: Mutex::new(()),
+            active_registry: None,
         })
     }
 
@@ -124,6 +139,7 @@ impl RegistrySetup {
     pub async fn execute(&self, command: SetupCommand) -> Result<Value, CoreError> {
         let _writer = self.writer.lock().await;
         match command {
+            SetupCommand::Menu { cursor } => self.menu(cursor.as_deref()),
             SetupCommand::Status { operation_id: None } => self.status(),
             SetupCommand::Status {
                 operation_id: Some(id),
@@ -132,6 +148,10 @@ impl RegistrySetup {
                 operation_id,
                 selection,
             } => self.preview(&operation_id, selection).await,
+            SetupCommand::PreviewActivation {
+                operation_id,
+                resources,
+            } => self.activation_preview(&operation_id, &resources).await,
             SetupCommand::Decide {
                 operation_id,
                 preview_digest,
@@ -155,9 +175,12 @@ impl RegistrySetup {
 
     fn status(&self) -> Result<Value, CoreError> {
         let snapshot = self.target.snapshot()?;
-        let value = json!({"profile":"setup_only","provider_access":false,"configuration_present":snapshot.registry.is_some(),
+        let active = self.active_registry.as_deref();
+        let value = json!({"profile":if active.is_some() {"source_readonly"} else {"setup_only"},"provider_access":active.is_some(),"configuration_present":snapshot.registry.is_some(),
             "registry_revision":snapshot.revision,"summary":snapshot.registry.as_ref().map(summary),
-            "registry":snapshot.registry,"requires_qualification":true,"business_tools_enabled":false});
+            "registry":snapshot.registry,"active_registry":active,
+            "menu":super::setup_menu::menu(snapshot.registry.as_ref(),active),
+            "requires_qualification":true,"business_tools_enabled":active.is_some()});
         if serde_json::to_vec(&value)
             .map_err(|_| CoreError::invalid())?
             .len()
@@ -166,6 +189,56 @@ impl RegistrySetup {
             return Err(error(ErrorKind::PayloadTooLarge, "setup_status_too_large"));
         }
         Ok(value)
+    }
+
+    fn menu(&self, cursor: Option<&str>) -> Result<Value, CoreError> {
+        use sha2::{Digest, Sha256};
+        let snapshot = self.target.snapshot()?;
+        let active = self.active_registry.as_deref();
+        let binding = format!(
+            "{:x}",
+            Sha256::digest(
+                serde_json::to_vec(&json!([
+                    "ciel.permission-menu.v1",
+                    snapshot.revision,
+                    active
+                ]))
+                .map_err(|_| CoreError::invalid())?
+            )
+        );
+        let mut menu = super::setup_menu::menu(snapshot.registry.as_ref(), active);
+        let resources = menu["resources"].as_array().ok_or(CoreError::invalid())?;
+        let start = if let Some(cursor) = cursor {
+            if cursor.len() > 100 {
+                return Err(CoreError::invalid());
+            }
+            let (digest, offset) = cursor.split_once(':').ok_or(CoreError::invalid())?;
+            if digest != binding {
+                return Err(error(ErrorKind::Conflict, "setup_stale_menu"));
+            }
+            offset.parse::<usize>().map_err(|_| CoreError::invalid())?
+        } else {
+            0
+        };
+        if start > resources.len() {
+            return Err(CoreError::invalid());
+        }
+        let end = start.saturating_add(20).min(resources.len());
+        let next = (end < resources.len()).then(|| format!("{binding}:{end}"));
+        let page = resources[start..end].to_vec();
+        menu["resources"] = json!(page);
+        let result = json!({"profile":if active.is_some() {"source_readonly"} else {"setup_only"},
+            "provider_access":active.is_some(),"registry_revision":snapshot.revision,
+            "active_mapping_version":active.map(|r|r.version.as_str()),"menu":menu,"next_cursor":next,
+            "requires_qualification":true,"business_tools_enabled":active.is_some()});
+        if serde_json::to_vec(&result)
+            .map_err(|_| CoreError::invalid())?
+            .len()
+            > 30 * 1024
+        {
+            return Err(error(ErrorKind::PayloadTooLarge, "setup_status_too_large"));
+        }
+        Ok(result)
     }
 
     async fn operation(&self, id: &str) -> Result<Operation, CoreError> {
@@ -210,12 +283,12 @@ impl RegistrySetup {
             spreadsheets: vec![],
             documents: vec![],
         });
-        base.validate_read_only()
-            .map_err(|_| error(ErrorKind::Forbidden, "setup_readonly_registry_required"))?;
+        base.validate()
+            .map_err(|_| error(ErrorKind::Forbidden, "setup_invalid_registry"))?;
         let candidate = selection.candidate(&base, &format!("setup-{id}"))?;
         candidate
-            .validate_read_only()
-            .map_err(|_| error(ErrorKind::Forbidden, "setup_readonly_registry_required"))?;
+            .validate()
+            .map_err(|_| error(ErrorKind::Forbidden, "setup_invalid_registry"))?;
         let mut comparison = candidate.clone();
         comparison.version.clone_from(&base.version);
         if snapshot.registry.is_some()
@@ -259,6 +332,68 @@ impl RegistrySetup {
         }))
     }
 
+    async fn activation_preview(
+        &self,
+        id: &str,
+        resources: &[ActivationResource],
+    ) -> Result<Value, CoreError> {
+        if uuid::Uuid::parse_str(id).is_err() {
+            return Err(error(ErrorKind::InvalidInput, "setup_invalid_operation_id"));
+        }
+        let request = json!({"activation":resources});
+        if self.store.find(id).await?.is_some() {
+            let operation = self.operation(id).await?;
+            if operation.preview.action != "request_source_activation"
+                || operation.preview.fields["selection"] != request
+            {
+                return Err(error(ErrorKind::Conflict, "operation_conflict"));
+            }
+            return Ok(public(&operation));
+        }
+        if self.store.unresolved_configuration().await? {
+            return Err(error(ErrorKind::Conflict, "setup_reconciliation_required"));
+        }
+        let snapshot = self.target.snapshot()?;
+        let saved = snapshot
+            .registry
+            .as_ref()
+            .ok_or(error(ErrorKind::Conflict, "setup_registration_required"))?;
+        let candidate = crate::domain::source_activation::candidate(
+            saved,
+            self.active_registry.as_deref(),
+            resources,
+        )?;
+        let preview = Preview {
+            resource_kind: ResourceKind::Registry,
+            operation_id: id.into(),
+            actor: self.owner.clone(),
+            spreadsheet: "ciel-registry".into(),
+            view: "activation".into(),
+            action: "request_source_activation".into(),
+            record_id: String::new(),
+            fields: json!({"selection":request,"agent_id":self.agent,"generation":self.generation}),
+            before: serde_json::to_value(self.active_registry.as_deref())
+                .map_err(|_| CoreError::invalid())?,
+            after: serde_json::to_value(candidate).map_err(|_| CoreError::invalid())?,
+            mapping_version: saved.version.clone(),
+            source_revision: snapshot.revision,
+            expires_at: chrono::Utc::now().timestamp() + 900,
+            preview_digest: String::new(),
+        };
+        if serde_json::to_vec(&preview)
+            .map_err(|_| CoreError::invalid())?
+            .len()
+            > 30 * 1024
+        {
+            return Err(error(ErrorKind::PayloadTooLarge, "setup_preview_too_large"));
+        }
+        let preview = self.store.create(preview).await?;
+        Ok(public(&Operation {
+            preview,
+            state: OperationState::Previewed,
+        }))
+    }
+
     async fn apply(&self, id: &str) -> Result<Value, CoreError> {
         let operation = self.operation(id).await?;
         if operation.state == OperationState::Applied {
@@ -271,9 +406,25 @@ impl RegistrySetup {
         let candidate: Registry = serde_json::from_value(operation.preview.after.clone())
             .map_err(|_| error(ErrorKind::Unavailable, "setup_evidence_unavailable"))?;
         candidate
-            .validate_read_only()
-            .map_err(|_| error(ErrorKind::Forbidden, "setup_readonly_registry_required"))?;
+            .validate()
+            .map_err(|_| error(ErrorKind::Forbidden, "setup_invalid_registry"))?;
         self.store.begin_apply(id).await?;
+        if operation.preview.action == "request_source_activation" {
+            // Recording this request has no provider or configuration effect.
+            // Protected qualification/review/start and post-test owner confirmation
+            // are separate from an applied request in this shared operation journal.
+            let outcome = if self.target.snapshot()?.revision == operation.preview.source_revision {
+                Outcome::Applied
+            } else {
+                Outcome::Conflict
+            };
+            let stored = self
+                .store
+                .finish(id, outcome)
+                .await
+                .map_err(|_| error(ErrorKind::Unavailable, "setup_outcome_unknown"))?;
+            return Ok(public(&stored));
+        }
         let outcome = match self
             .target
             .publish(&operation.preview.source_revision, &candidate)
@@ -301,6 +452,11 @@ impl RegistrySetup {
         }
         let expected: Registry = serde_json::from_value(operation.preview.after.clone())
             .map_err(|_| error(ErrorKind::Unavailable, "setup_evidence_unavailable"))?;
+        if operation.preview.action == "request_source_activation" {
+            // The retained owner-approved request itself is the entire effect;
+            // resolving its record never authorizes provider IO or runtime start.
+            return Ok(public(&self.store.finish(id, Outcome::Applied).await?));
+        }
         let actual = self.target.observe()?;
         // Configuration-only fulfillment: observe current exact intent, never resend.
         let outcome = if serde_json::to_value(actual.registry).map_err(|_| CoreError::invalid())?
@@ -323,6 +479,7 @@ fn summary(registry: &Registry) -> Value {
 fn public(operation: &Operation) -> Value {
     let p = &operation.preview;
     json!({"resource_kind":"registry","operation_id":p.operation_id,"state":operation.state.as_str(),
+        "action":p.action,"activation_requested":p.action=="request_source_activation"&&operation.state==OperationState::Applied,
         "before":p.before,"after":p.after,"preview_digest":p.preview_digest,
         "expires_at":p.public(operation.state.as_str())["expires_at"],
         "scope":{"agent_id":p.fields["agent_id"]},"requires_qualification":true,"business_tools_enabled":false})

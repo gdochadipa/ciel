@@ -128,7 +128,11 @@ impl IntoResponse for CoreError {
             ErrorKind::ProviderUnavailable => StatusCode::BAD_GATEWAY,
             ErrorKind::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
         };
-        (status,Json(json!({"ok":false,"error":{"code":self.1,"message":self.1,"retryable":self.0==ErrorKind::ProviderUnavailable}}))).into_response()
+        (
+            status,
+            Json(json!({"ok":false,"error":self.public_error()})),
+        )
+            .into_response()
     }
 }
 pub(super) fn authorized(provided: &str, token: &str) -> bool {

@@ -49,8 +49,15 @@ async fn selected(bus: &CommandBus, p: &SelectedSearch, limit: usize) -> Result<
     for t in &p.targets {
         if let Entry::Vacant(entry) = books.entry(t.spreadsheet.clone()) {
             let s = bus.registry.lookup(&t.spreadsheet)?;
-            let data = bus.source.read(s).await?;
-            projection::validate(s, &data)?;
+            let views: Vec<_> = p
+                .targets
+                .iter()
+                .filter(|target| target.spreadsheet == t.spreadsheet)
+                .map(|target| target.view.as_str())
+                .collect();
+            let selected = bus.read_selection(s, &views)?;
+            let data = bus.source.read(&selected).await?;
+            projection::validate(&selected, &data)?;
             let fingerprint = projection::fingerprint(&data);
             entry.insert(Book { data, fingerprint });
         }

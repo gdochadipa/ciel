@@ -406,16 +406,19 @@ def setup_selection(agents, bindings, agent_id, current_entry=None, current_appr
             continue
         match = binding.get('match', {})
         if not isinstance(match, dict):
-            raise InstallerError('setup requires one unambiguous direct WhatsApp owner binding')
+            raise InstallerError('setup requires one unambiguous direct owner binding')
         peer = match.get('peer', {})
-        if (not isinstance(peer, dict) or match.get('channel') != 'whatsapp' or peer.get('kind') != 'direct'
+        channel = match.get('channel')
+        if (not isinstance(peer, dict) or not isinstance(channel, str)
+                or not re.fullmatch(r'[a-z][a-z0-9_-]{0,63}', channel) or peer.get('kind') != 'direct'
                 or not isinstance(peer.get('id'), str)
-                or not re.fullmatch(r'\+[1-9][0-9]{6,14}', peer['id'])):
-            raise InstallerError('setup requires one unambiguous direct WhatsApp owner binding')
-        peers.append(peer['id'])
+                or not re.fullmatch(r'[A-Za-z0-9_+@.:-]{1,256}', peer['id'])
+                or (channel == 'whatsapp' and not re.fullmatch(r'\+[1-9][0-9]{6,14}', peer['id']))):
+            raise InstallerError('setup requires one unambiguous direct owner binding')
+        peers.append((channel, peer['id']))
     if len(set(peers)) != 1:
-        raise InstallerError('setup requires one unambiguous direct WhatsApp owner binding')
-    owner = peers[0]
+        raise InstallerError('setup requires one unambiguous direct owner binding')
+    channel, owner = peers[0]
     entry = current_entry or {}
     if not isinstance(entry, dict) or entry.get('enabled') is True:
         raise InstallerError('disable the existing Ciel plugin before bootstrap')
@@ -423,10 +426,10 @@ def setup_selection(agents, bindings, agent_id, current_entry=None, current_appr
     if (not isinstance(config, dict) or config.get('owner', owner) != owner
             or any(config.get(flag, False) is not False for flag in
                    ('approvalTransportQualified', 'schedulerQualified', 'taskToolsEnabled',
-                    'taskTransportQualified', 'summaryMemoryEnabled', 'readOnlyRuntime'))):
+                    'taskTransportQualified', 'summaryMemoryEnabled', 'readOnlyRuntime', 'setupManagementEnabled'))):
         raise InstallerError('existing Ciel authority requires explicit operator reconciliation')
     approval = {'enabled': True, 'mode': 'targets', 'agentFilter': [agent_id],
-                'targets': [{'channel': 'whatsapp', 'to': owner}]}
+                'targets': [{'channel': channel, 'to': owner}]}
     if current_approval not in (None, {}, approval):
         raise InstallerError('preserve the existing plugin approval routes; reconcile them before setup')
     field, allowed = setup_tool_policy(agent.get('tools', {}))
@@ -683,7 +686,8 @@ def bootstrap_setup_locked(release, revision, username, agent_id, activate, open
     host_command(['plugins', 'install', str(release / 'plugins/secretary-tools.tgz'), '--force', '--no-enable', '--accept-capabilities'])
     config = dict(entry.get('config', {}))
     config.update({'owner': owner, 'coreUrl': 'http://127.0.0.1:8787', 'setupOnly': True,
-                   'setupAgentId': agent_id, 'setupKeyFile': str(key_file)})
+                   'setupAgentId': agent_id, 'setupKeyFile': str(key_file),
+                   'setupChannel': approval['targets'][0]['channel']})
     host_command(['config', 'set', 'plugins.entries.secretary-tools', json.dumps({**entry, 'enabled': False, 'config': config}), '--json'])
     host_command(['config', 'set', 'approvals.plugin', json.dumps(approval), '--json'])
     if get('agents.entries') != agents or get('bindings') != bindings:
@@ -749,7 +753,7 @@ def main():
     parser.add_argument('--offline', action='store_true', help='skip JS install; require prior frozen dependencies, use Cargo offline')
     parser.add_argument('--root', type=Path, default=Path('/'), help='target filesystem root; non-/ is for disposable offline staging')
     parser.add_argument('--openclaw-user', help='existing non-root OpenClaw OS user; setup only')
-    parser.add_argument('--agent', help='existing agent with exactly one direct WhatsApp owner; setup only')
+    parser.add_argument('--agent', help='existing agent with exactly one direct owner route; setup only')
     parser.add_argument('--activate-setup', action='store_true', help='explicitly start/enable only the zero-provider setup profile')
     parser.add_argument('--openclaw-bin', help='absolute existing OpenClaw executable; setup only')
     parser.add_argument('--node-bin', help='absolute existing supported Node executable; setup only')

@@ -265,6 +265,16 @@ fn load_files(path: &str, files: &mut impl Files) -> Result<CheckedConfiguration
         distinct(&mut seen, info)?;
         inputs.push(info);
     }
+    if let Some(name) = manifest
+        .setup_transition
+        .as_ref()
+        .and_then(|t| t.management_key_file.as_deref())
+    {
+        let info = files.open(name, FileKind::Metadata)?;
+        sensitive(info, policy.core)?;
+        distinct(&mut seen, info)?;
+        inputs.push(info);
+    }
     let registry_info = files.open(&manifest.registry_file, FileKind::Read)?;
     sensitive(registry_info, policy.core)?;
     distinct(&mut seen, registry_info)?;

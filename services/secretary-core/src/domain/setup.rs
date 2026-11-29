@@ -6,7 +6,17 @@ use super::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// One owner-selected registration; caller-supplied permissions are unsupported.
+/// Owner-selected Ciel access, independent of the Google account's wider grants.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ResourcePermission {
+    /// Permit registered bounded reads only.
+    ReadOnly,
+    /// Request supported edits, subject to separate admission and task approval.
+    ReadWrite,
+}
+
+/// One owner-selected registration; grants become effective only after admission.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Registration {
@@ -16,6 +26,9 @@ pub enum Registration {
         alias: String,
         /// Selected physical Google file identifier.
         id: String,
+        /// Omission preserves an unchanged target's existing grant.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        permission: Option<ResourcePermission>,
     },
     /// One bounded grid view inside a selected spreadsheet.
     Spreadsheet {
@@ -31,6 +44,15 @@ pub enum Registration {
         title: String,
         /// Bounded readable A1 rectangle.
         range: String,
+        /// Omission preserves only an identical existing view's grant.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        permission: Option<ResourcePermission>,
+        /// Optional narrower write rectangle; read-write defaults to the read range.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        writable_range: Option<String>,
+        /// Creating a tab is a separate explicit spreadsheet-wide grant.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        create_tabs: Option<bool>,
     },
 }
 
@@ -124,7 +146,7 @@ impl RegistrySelection {
         let mut entries = BTreeSet::new();
         for registration in &self.resources {
             let (alias, id, view) = match registration {
-                Registration::Document { alias, id } => (alias.as_str(), id.as_str(), None),
+                Registration::Document { alias, id, .. } => (alias.as_str(), id.as_str(), None),
                 Registration::Spreadsheet {
                     alias, id, view, ..
                 } => (alias.as_str(), id.as_str(), Some(view.as_str())),
@@ -155,6 +177,26 @@ impl RegistrySelection {
             }
             aliases.insert(alias, id);
             ids.insert(id, alias);
+            if let Registration::Spreadsheet {
+                permission,
+                writable_range,
+                create_tabs,
+                ..
+            } = registration
+            {
+                if (writable_range.is_some() && *permission != Some(ResourcePermission::ReadWrite))
+                    || (*create_tabs == Some(true)
+                        && *permission != Some(ResourcePermission::ReadWrite))
+                {
+                    return Err(invalid("setup_write_permission_required"));
+                }
+                if self.resources.iter().any(|other| matches!(other,
+                    Registration::Spreadsheet { alias: other_alias, create_tabs: Some(other_grant), .. }
+                    if other_alias == alias && create_tabs.is_some_and(|grant| grant != *other_grant)))
+                {
+                    return Err(invalid("setup_target_conflict"));
+                }
+            }
         }
         Ok(())
     }
@@ -199,19 +241,26 @@ fn remove(registry: &mut Registry, removal: &Removal) -> Result<(), CoreError> {
 
 fn upsert(registry: &mut Registry, resource: &Registration) {
     match resource {
-        Registration::Document { alias, id } => {
+        Registration::Document {
+            alias,
+            id,
+            permission,
+        } => {
             if let Some(document) = registry.documents.iter_mut().find(|d| d.alias == *alias) {
                 if document.id != *id {
                     document.writable = false;
                 }
                 document.id.clone_from(id);
                 document.readable = true;
+                if let Some(permission) = permission {
+                    document.writable = *permission == ResourcePermission::ReadWrite;
+                }
             } else {
                 registry.documents.push(Document {
                     alias: alias.clone(),
                     id: id.clone(),
                     readable: true,
-                    writable: false,
+                    writable: *permission == Some(ResourcePermission::ReadWrite),
                 });
             }
         }
@@ -222,6 +271,9 @@ fn upsert(registry: &mut Registry, resource: &Registration) {
             sheet_id,
             title,
             range,
+            permission,
+            writable_range,
+            create_tabs,
         } => {
             let replacement = View {
                 name: view.clone(),
@@ -231,7 +283,8 @@ fn upsert(registry: &mut Registry, resource: &Registration) {
                 range: range.clone(),
                 headers: BTreeMap::new(),
                 merges: vec![],
-                writable_range: None,
+                writable_range: (*permission == Some(ResourcePermission::ReadWrite))
+                    .then(|| writable_range.as_ref().unwrap_or(range).clone()),
                 write_schema: None,
                 formulas: BTreeMap::new(),
             };
@@ -243,6 +296,9 @@ fn upsert(registry: &mut Registry, resource: &Registration) {
                     parent.views.clear();
                 }
                 parent.readable = true;
+                if let Some(grant) = create_tabs {
+                    parent.create_tabs = *grant;
+                }
                 if let Some(existing) = parent.views.iter_mut().find(|v| v.name == *view) {
                     if existing.kind != Kind::Grid
                         || existing.sheet_id != *sheet_id
@@ -250,6 +306,9 @@ fn upsert(registry: &mut Registry, resource: &Registration) {
                         || existing.range != *range
                     {
                         *existing = replacement;
+                    } else if let Some(permission) = permission {
+                        existing.writable_range = (*permission == ResourcePermission::ReadWrite)
+                            .then(|| writable_range.as_ref().unwrap_or(range).clone());
                     }
                 } else {
                     parent.views.push(replacement);
@@ -259,7 +318,7 @@ fn upsert(registry: &mut Registry, resource: &Registration) {
                     alias: alias.clone(),
                     id: id.clone(),
                     readable: true,
-                    create_tabs: false,
+                    create_tabs: create_tabs.unwrap_or(false),
                     views: vec![replacement],
                 });
             }

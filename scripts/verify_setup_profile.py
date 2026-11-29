@@ -133,6 +133,15 @@ def main():
             inode = (directory / 'registry.json').stat().st_ino
             assert profile.command({'action': 'apply', 'operation_id': selected['operation_id']}) == applied
             assert (directory / 'registry.json').stat().st_ino == inode
+            menu = profile.command({'action': 'menu'})['data']
+            assert menu['menu']['resources'][0]['permission'] == 'read_only'
+            activation = profile.command({'action': 'preview_activation', 'operation_id': str(uuid.uuid4()),
+                                          'resources': [{'kind': 'document', 'alias': 'notes'}]})['data']
+            assert activation['action'] == 'request_source_activation'
+            profile.approve(activation)
+            requested = profile.command({'action': 'apply', 'operation_id': activation['operation_id']})['data']
+            assert requested['activation_requested'] is True and requested['business_tools_enabled'] is False
+            assert (directory / 'registry.json').stat().st_ino == inode
             stale = profile.preview('old-approved')
             profile.approve(stale)
             lost = profile.preview('lost-completion')

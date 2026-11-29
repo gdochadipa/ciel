@@ -76,8 +76,48 @@ impl CommandBus {
         bus.policy = ExecutionPolicy::ReadOnly;
         Ok(bus)
     }
+    /// Attach authenticated setup management while retaining the admitted registry.
+    ///
+    /// Runtime composition must separately mount the setup protocol and retain
+    /// protected authority. This never reloads a candidate as active source policy.
+    ///
+    /// # Errors
+    /// Rejects legacy/setup buses, foreign owners and duplicate management.
+    pub fn with_setup_management(
+        mut self,
+        mut setup: super::setup::RegistrySetup,
+    ) -> Result<Self, String> {
+        if !self.is_read_only() || self.setup.is_some() || setup.owner() != self.owner.as_ref() {
+            return Err("setup management requires the same admitted read-only owner".into());
+        }
+        setup.active_registry = Some(self.registry.clone());
+        self.setup = Some(Arc::new(setup));
+        Ok(self)
+    }
     pub(crate) fn is_read_only(&self) -> bool {
         self.policy == ExecutionPolicy::ReadOnly
+    }
+    pub(super) fn read_selection<'a>(
+        &self,
+        source: &'a crate::domain::registry::Spreadsheet,
+        names: &[&str],
+    ) -> Result<std::borrow::Cow<'a, crate::domain::registry::Spreadsheet>, CoreError> {
+        if names.is_empty()
+            || names.len() > 10
+            || !names
+                .iter()
+                .all(|name| source.views.iter().any(|v| v.name == *name))
+        {
+            return Err(CoreError::invalid());
+        }
+        if self.setup.is_none() {
+            return Ok(std::borrow::Cow::Borrowed(source));
+        }
+        // Managed reads select the requested admitted views. A revoked sibling
+        // must neither be fetched nor block an unchanged view's source read.
+        let mut selected = source.clone();
+        selected.views.retain(|v| names.contains(&v.name.as_str()));
+        Ok(std::borrow::Cow::Owned(selected))
     }
     /// Attach command-boundary authority checks only to the read-only profile.
     ///
@@ -145,7 +185,10 @@ impl CommandBus {
             };
         }
         match command {
-            Command::Setup(_) => Err(CoreError(ErrorKind::Forbidden, "setup_profile_required")),
+            Command::Setup(command) => match self.setup.as_ref() {
+                Some(setup) => setup.execute(command).await,
+                None => Err(CoreError(ErrorKind::Forbidden, "setup_profile_required")),
+            },
             Command::Cleanup(command) => {
                 if self.is_read_only() {
                     return Err(CoreError(ErrorKind::Forbidden, "readonly_profile"));
@@ -299,8 +342,9 @@ async fn read(
         .iter()
         .find(|v| v.name == view)
         .ok_or_else(CoreError::invalid)?;
-    let workbook = state.source.read(s).await?;
-    projection::validate(s, &workbook)?;
+    let selected = state.read_selection(s, &[&v.name])?;
+    let workbook = state.source.read(&selected).await?;
+    projection::validate(&selected, &workbook)?;
     let fingerprint = projection::fingerprint(&workbook);
     // Cursor binds the source revision and full query, preventing pagination over changed data.
     let binding = projection::read_binding(

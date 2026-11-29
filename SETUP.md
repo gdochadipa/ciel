@@ -1,11 +1,11 @@
 # Set up Ciel on an existing OpenClaw host
 
 This guide targets OpenClaw **2026.10.7** on an Ubuntu VPS. Keep your existing
-OpenClaw installation, model provider and WhatsApp login. Ciel adds a plugin and
+OpenClaw installation, model provider and channel login. Ciel adds a plugin and
 one local Rust Core; it does not require another OpenClaw instance.
 
 ```text
-WhatsApp owner -> existing OpenClaw -> secretary-tools plugin -> local Core -> Google
+Owner channel -> existing OpenClaw -> secretary-tools plugin -> local Core -> Google
 ```
 
 The product and optional skill are called **Ciel**. The current plugin ID is
@@ -26,8 +26,11 @@ After installing the newly verified Core files, the operator runs one bootstrap
 from that same extracted archive. Keep the existing non-root OpenClaw OS account;
 bootstrap prepares a missing dedicated `secretary` account and protected private
 directories without starting services. Existing accounts/directories are checked
-and preserved. Select the owner agent; its single direct WhatsApp binding
-supplies the owner. No phone number, sheet ID, gid or secret is a command argument.
+and preserved. Select the owner agent; its single unambiguous direct channel
+binding supplies the owner and approval destination. WhatsApp is supported by
+the existing setup; other configured channels require their native approval
+delivery to be checked on the host. No peer ID, sheet ID, gid or secret is a
+command argument.
 
 ```bash
 ciel_agent='YOUR_EXISTING_AGENT_ID'
@@ -65,8 +68,9 @@ Private environment and selected configuration backups stay under `/etc/secretar
 The protected setup override switches the existing service to
 `secretary-core service setup`. Normal production unit/preflight bytes stay intact.
 Only `ciel_setup_status`, `ciel_setup_preview` and `ciel_setup_apply` are exposed,
-for the selected agent. The model cannot select paths, owners, keys or permission
-flags, enable production, read credential bodies or call Google in this profile.
+for the selected agent. The model cannot select paths, owners or keys, enable
+production, read credential bodies or call Google in this profile. Resource
+permissions are owner choices captured in the exact native approval diff.
 
 Tell the owner agent:
 
@@ -84,11 +88,74 @@ complete changed resource fields or rejects the prompt and requests a smaller
 selection; it never truncates a decision. No new approval is needed for an
 already-applied operation. Unknown outcomes use status with the same operation ID.
 
-Applied registration is not verified Google access. Production admission and the
-controlled state/profile transition remain separate; the setup-bound journal is
-not accepted by normal source startup. Preserve it, including operation IDs and
-recovery evidence. Do not delete/relabel journal rows or remove the managed
-service override just to bypass admission. See the [setup protocol](contracts/registry-setup.md).
+### Your everyday menu
+
+Tell the agent **“Show the Ciel resource and permissions menu.”** It can list
+your Docs and spreadsheets, explain their saved permissions and areas, help add
+or remove access, and show the next diagnostic step. It uses your saved choices
+again; you need to decide again when changing their scope or resolving an
+ambiguity. Google Editor sharing never overrides a Ciel **Read only** choice.
+
+For a spreadsheet, choose **Read only** or **Read and edit**, then describe the
+tab/area in familiar terms. The agent explains the selected columns and rows;
+you do not need to extract file IDs or understand JSON. The registered area is
+also the default write area; a narrower edit area and tab creation can be chosen
+separately. Multiple resources are supported (20 files total, up to 10 registered
+views per spreadsheet); menu results are paginated.
+
+### Connection checks and recovery
+
+Ask **“Check access to my registered resource.”** In an admitted read runtime the
+agent uses an ordinary bounded read and reports its actual result; setup-only
+mode has no Google access. A menu admission snapshot is not a fresh connectivity
+check. For failures the agent reports safe Google status/cause categories and
+helps check sharing, the selected account/API or network. HTTP 403/404 can have
+several causes. Credentials stay in protected host files, outside chat.
+
+Write permission saved in setup is a request, not evidence of a successful write.
+The current protected runtime admits reads only. Write admission, approved
+disposable-target testing and durable post-test owner confirmation still require
+implementation. The agent should help choose a test target when that capability
+is available and show the exact change before approval. After actual successful
+tests, confirm that the resource/result match your intent. Never treat a failed
+test as successful merely because a user confirmed a message.
+
+### Controlled read-runtime transition
+
+Request activation through `ciel_setup_preview` using `activate` with saved
+aliases/views, then the native owner approval in `ciel_setup_apply`. The applied
+operation records an activation request only; no provider calls or service start
+occur. The operator's protected manifest can select that exact applied request:
+
+```json
+"setup_transition": {
+  "agent": "YOUR_EXISTING_AGENT_ID",
+  "operation_id": "OWNER_APPROVED_ACTIVATION_REQUEST_UUID",
+  "management_key_file": "/etc/secretary/readonly/setup.key"
+}
+```
+
+Use the exact request's `after` registry in the protected read manifest, with the
+same owner and reviewed deployment/budget. `management_key_file` is a separately
+protected Core-readable copy of the existing setup key; it is never a model tool
+argument. Run the existing protected qualification/review/start procedure from
+the [admission contract](contracts/readonly-admission.md). Removing the setup
+override alone cannot grant admission.
+
+After explicit operator configuration, `readOnlyRuntime:true`,
+`setupManagementEnabled:true` and `setupOnly:false` keep the three setup tools
+beside existing business tools for the selected agent. Preserve `setupAgentId`,
+`setupKeyFile`, `setupChannel` and private approval routing; keep other feature
+qualification flags off. The Core uses one process/bus/journal, retains setup
+history and read budgets, and stages new resources separately from the admitted
+snapshot. Saved removal/rebinding/narrowing fences affected future reads before
+Google dispatch; unrelated sources remain available. New access needs fresh
+protected qualification/review and a new owner activation request. A previously
+adopted request cannot silently roll the journal back to an earlier snapshot.
+
+This transition does not automate privileged host cutover. Preserve operation
+IDs and recovery evidence, and never delete/relabel journal rows to force a
+profile change. See the [setup protocol](contracts/registry-setup.md).
 
 The remaining sections are the manual operator runbook for existing source-serving
 installations, not additional steps to run blindly after the native setup profile.

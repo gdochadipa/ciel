@@ -476,6 +476,30 @@ class ServiceCheckLinux(unittest.TestCase):
         self.runtime_check(plan)
         self.assertEqual(self.snapshot(), before)
 
+    def test_runtime_setup_management_key_is_a_protected_input_not_source_authority(self):
+        self.runtime_secrets()
+        key = self.config / 'setup.key'
+        self.write(key, b'0123456789abcdef' * 4 + b'\n')
+        self.manifest['setup_transition'] = {'agent': 'synthetic-agent',
+            'operation_id': '11111111-1111-4111-8111-111111111111', 'management_key_file': str(key)}
+        self.write_json(self.manifest_path, self.manifest)
+        plan, _ = self.gateway_plan(); self.start_gateway(plan)
+        before = self.snapshot()
+        self.runtime_check(plan)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_runtime_setup_management_key_rejects_invalid_bytes(self):
+        self.runtime_secrets()
+        key = self.config / 'setup.key'
+        self.write(key, b'SYNTHETIC_INVALID_KEY')
+        self.manifest['setup_transition'] = {'agent': 'synthetic-agent',
+            'operation_id': '11111111-1111-4111-8111-111111111111', 'management_key_file': str(key)}
+        self.write_json(self.manifest_path, self.manifest)
+        plan, _ = self.gateway_plan(); self.start_gateway(plan)
+        before = self.snapshot()
+        self.runtime_check(plan, 'setup_key_invalid')
+        self.assertEqual(self.snapshot(), before)
+
     def test_runtime_invalid_tokens_identity_key_and_duplicate_credentials_are_sanitized(self):
         self.runtime_secrets()
         plan, _ = self.gateway_plan()

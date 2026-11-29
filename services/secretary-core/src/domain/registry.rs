@@ -79,6 +79,17 @@ pub enum FieldType {
     TaskStatus,
 }
 impl View {
+    /// Compare read authority and schema; requested write grants are independent.
+    pub fn same_read_definition(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.sheet_id == other.sheet_id
+            && self.title == other.title
+            && self.range == other.range
+            && self.kind == other.kind
+            && self.headers == other.headers
+            && self.merges == other.merges
+            && self.formulas == other.formulas
+    }
     pub fn structured(&self) -> bool {
         matches!(self.kind, Kind::StructuredTasks | Kind::StructuredPayments)
     }

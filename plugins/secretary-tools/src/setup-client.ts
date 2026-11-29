@@ -8,10 +8,13 @@ import {bindNativeInvocation} from './native-authority.js';
 
 export type SetupOptions={owner:string;agent:string;keyFile:string;coreUrl?:string};
 export type SetupCommand=
+ | {action:'menu';cursor?:string}
  | {action:'status';operation_id?:string}
  | {action:'preview';operation_id:string;selection:unknown}
+ | {action:'preview_activation';operation_id:string;resources:SetupActivationResource[]}
  | {action:'decide';operation_id:string;preview_digest:string;decision:'approve'|'reject'}
  | {action:'apply';operation_id:string};
+export type SetupActivationResource={kind:'document';alias:string}|{kind:'spreadsheet';alias:string;view?:string};
 export type SetupClient={check:()=>void;request:(command:SetupCommand)=>Promise<Record<string,unknown>>};
 const MAX_BYTES=32*1024;
 export const SETUP_UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/u;

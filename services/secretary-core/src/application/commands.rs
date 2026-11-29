@@ -4,7 +4,7 @@ use serde::Deserialize;
 /// Typed in-process application requests, including reads and mutations.
 /// HTTP names and JSON decoding belong to presentation.
 pub enum Command {
-    /// Configuration-only profile; unavailable to source-serving profiles.
+    /// Authenticated setup or explicitly admitted read-runtime management.
     Setup(super::setup::SetupCommand),
     /// Exact owner-only operational evidence maintenance, never provider authority.
     Cleanup(crate::domain::cleanup::CleanupCommand),

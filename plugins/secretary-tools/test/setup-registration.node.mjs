@@ -39,3 +39,17 @@ test('setup requires unchanged current configuration and the exact private appro
  config.approvals.plugin.targets.pop();config.plugins.entries['secretary-tools'].config={...pluginConfig,owner:'someone-else'};
  assert.equal((await tool.execute('test',{},signal)).details.error.code,'SETUP_CONFIGURATION_CHANGED');
 });
+
+test('managed readonly profile retains business factories and scopes setup to the owner agent',async()=>{
+ const tools=new Map(),hooks=acceptanceHooks();
+ const pluginConfig={owner:'owner',readOnlyRuntime:true,setupManagementEnabled:true,setupAgentId:'selected',setupChannel:'telegram',setupKeyFile:'/not-read'};
+ const config={plugins:{entries:{'secretary-tools':{enabled:true,config:pluginConfig}}},approvals:{plugin:{enabled:true,mode:'targets',agentFilter:['selected'],targets:[{channel:'telegram',to:'owner'}]}}};
+ entry.register({pluginConfig,on:hooks.on,registerTool(factory,options){tools.set(options.name,factory);}});
+ assert.equal(tools.size,36);
+ assert.equal(tools.get('ciel_setup_status').create({agentId:'other'}),null);
+ const context={agentId:'selected',workspaceDir:'/private/synthetic-workspace',sessionKey:'private-owner',sessionId:'incarnation',requesterSenderId:'owner',senderIsOwner:true,getRuntimeConfig(){return config;},assertInvocationCurrent(){}};
+ const tool=tools.get('ciel_setup_status').create(context);
+ assert.equal((await tool.execute('test',{},new AbortController().signal)).details.error.code,'SETUP_UNSAFE_KEY');
+ config.approvals.plugin.targets[0].channel='whatsapp';
+ assert.equal((await tool.execute('test',{},new AbortController().signal)).details.error.code,'SETUP_PRIVATE_APPROVAL_ROUTE_REQUIRED');
+});

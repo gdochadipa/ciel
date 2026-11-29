@@ -1,4 +1,5 @@
 import {ApprovalAcknowledgements} from './approval-ack.js';
+import {providerDiagnostic} from './provider-diagnostics.js';
 export type Identity = { requesterSenderId?: string; senderIsOwner?: boolean; assertInvocationCurrent?: () => void };
 export type Gateway = { isAvailable(): boolean | Promise<boolean>; request<T = unknown>(method: string, params?: Record<string,unknown>): Promise<T> };
 export type Options = { coreUrl?: string; coreToken: string; owner: string; timeoutMs?: number; maxResponseBytes?: number; approvalToken?: string; approvalTransportQualified?: boolean; gateway?: Gateway; schedulerQualified?: boolean; readOnlyRuntime?: boolean };
@@ -81,7 +82,11 @@ export function createSecretary(options: Options) {
    return withModelText(value,result.model_text);
   }
   if(raw) {if(!response.ok)fail('READ_BUDGET_UNAVAILABLE');return result;}
-  if (result.ok !== true) { const error = object(result.error); return {ok:false,error:{code:typeof error.code==='string' && /^[A-Za-z_0-9]{1,64}$/.test(error.code) ? error.code : 'CORE_ERROR',message:'Core rejected the request',retryable:false}}; }
+  if (result.ok !== true) {
+   const error=object(result.error),code=typeof error.code==='string'&&/^[A-Za-z_0-9]{1,64}$/.test(error.code)?error.code:'CORE_ERROR';
+   const diagnostic=providerDiagnostic(code);
+   return {ok:false,error:{code,message:'Core rejected the request',retryable:false,...(diagnostic===undefined?{}:{diagnostic})}};
+  }
   if (!response.ok) fail('INVALID_CORE_RESPONSE'); return result;
  }
  async function execute(name: string, value: unknown, identity: Identity, read?:ReadInvocation) {

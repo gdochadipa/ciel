@@ -1,5 +1,5 @@
 //! Strict offline service configuration. These values confer no runtime authority.
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 /// Versioned read-only manifest; file authority is checked separately by the loader.
@@ -29,6 +29,21 @@ pub struct Manifest {
     pub(crate) release_file: String,
     pub(crate) service_policy_file: String,
     pub(crate) budget_policy_file: String,
+    #[serde(default)]
+    pub(crate) setup_transition: Option<SetupTransition>,
+}
+
+/// Exact setup identity and applied operation selected by protected admission.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetupTransition {
+    /// Configured owner agent; never derived from model input at startup.
+    pub agent: String,
+    /// Applied setup operation whose full after-image equals the admitted registry.
+    pub operation_id: String,
+    /// Optional protected copy of the setup key for concurrent source management.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub management_key_file: Option<String>,
 }
 
 impl Manifest {
@@ -42,6 +57,15 @@ impl Manifest {
         }
         if !revision(&self.deployment_generation) {
             return Err("manifest_generation");
+        }
+        if self.setup_transition.as_ref().is_some_and(|transition| {
+            transition.agent.is_empty()
+                || transition.agent.len() > 256
+                || transition.agent.chars().any(char::is_control)
+                || uuid::Uuid::parse_str(&transition.operation_id).is_err()
+                || transition.management_key_file.is_none()
+        }) {
+            return Err("manifest_setup_transition");
         }
         let paths = self.paths();
         if paths.iter().any(|path| !absolute_path(path)) {
@@ -57,8 +81,8 @@ impl Manifest {
         Ok(())
     }
 
-    pub(crate) fn files(&self) -> [&str; 8] {
-        [
+    pub(crate) fn files(&self) -> Vec<&str> {
+        let mut files: Vec<&str> = vec![
             &self.owner_file,
             &self.registry_file,
             &self.core_token_file,
@@ -67,7 +91,15 @@ impl Manifest {
             &self.release_file,
             &self.service_policy_file,
             &self.budget_policy_file,
-        ]
+        ];
+        if let Some(path) = self
+            .setup_transition
+            .as_ref()
+            .and_then(|t| t.management_key_file.as_deref())
+        {
+            files.push(path);
+        }
+        files
     }
 
     fn paths(&self) -> Vec<&str> {

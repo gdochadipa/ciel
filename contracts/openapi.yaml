@@ -32,7 +32,7 @@
       "lifecycle": "Ordinary turns retain scope/counts. Qualified enrolled host contexts retire exact ended sessions through operator-only invalidate, with durable exact-context receipts rejecting delayed proposals. Successors wait for retirement ACK; uncertain source outcomes remain observation-only. No automatic retirement of opaque prior Gateway grants."
     },
     "x-registry-setup": {
-      "profile": "Explicit zero-provider service setup; normal serving refuses setup selection. Native model tools: ciel_setup_status, ciel_setup_preview, ciel_setup_apply. Setup does not admit production.",
+      "profile": "Zero-provider setup plus explicitly admitted read-only management. Saved permissions, paginated menu and distinct owner activation requests do not grant runtime access. Protected read startup adopts exact selected setup history; write admission remains pending.",
       "protocol": "contracts/registry-setup.md",
       "defaults": "Off; production writes, tasks, scheduler, summary memory and qualification remain off.",
       "recovery": "Shared journal/FSM; immutable preview and native approval ACK before fixed registry publication. Unknown outcomes observe the same ID without resend."
@@ -6732,6 +6732,14 @@
                 "minLength": 1,
                 "maxLength": 200,
                 "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "permission": {
+                "type": "string",
+                "enum": [
+                  "read_only",
+                  "read_write"
+                ],
+                "description": "Owner-selected requested Ciel permission. Omission preserves an identical saved target; fresh or rebound targets default read-only. Does not activate source access."
               }
             },
             "required": [
@@ -6778,6 +6786,24 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 64
+              },
+              "permission": {
+                "type": "string",
+                "enum": [
+                  "read_only",
+                  "read_write"
+                ],
+                "description": "Owner-selected requested Ciel permission. Omission preserves an identical saved target; fresh or rebound targets default read-only. Does not activate source access."
+              },
+              "writable_range": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "description": "Contained write rectangle; requires explicit read_write. Defaults to registered range."
+              },
+              "create_tabs": {
+                "type": "boolean",
+                "description": "Separate grant; true requires explicit read_write."
               }
             },
             "required": [
@@ -6871,6 +6897,23 @@
         "oneOf": [
           {
             "type": "object",
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "const": "menu"
+              },
+              "cursor": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
             "properties": {
               "action": {
                 "const": "status"
@@ -6951,6 +6994,32 @@
               "operation_id"
             ],
             "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "action",
+              "operation_id",
+              "resources"
+            ],
+            "properties": {
+              "action": {
+                "const": "preview_activation"
+              },
+              "operation_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "resources": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 8,
+                "items": {
+                  "$ref": "#/components/schemas/SetupActivationResource"
+                }
+              }
+            },
+            "additionalProperties": false
           }
         ]
       },
@@ -6981,6 +7050,54 @@
           "command"
         ],
         "additionalProperties": false
+      },
+      "SetupActivationResource": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "alias"
+            ],
+            "properties": {
+              "kind": {
+                "const": "document"
+              },
+              "alias": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "alias"
+            ],
+            "properties": {
+              "kind": {
+                "const": "spreadsheet"
+              },
+              "alias": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "view": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
       }
     }
   }

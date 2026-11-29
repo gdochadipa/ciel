@@ -66,6 +66,14 @@ test('missing Sheets information returns questions before dispatch and gid zero 
  expect(result.status).toBe('needs_input');expect(result.missing).toEqual([{resource_index:0,fields:['title','range']}]);expect(sends).toBe(0);
  await expect(executeSetupTool('ciel_setup_preview',{resources:[],actor:'other'},h.context,client,approvals)).rejects.toThrow('SETUP_INVALID_INPUT');expect(sends).toBe(0);
 });
+
+test('activation selects saved aliases without asking for permissions or publishing registration',async()=>{
+ const commands:SetupCommand[]=[],h=host(),client:SetupClient={check(){},async request(command){commands.push(command);return {action:command.action};}};
+ const result=await executeSetupTool('ciel_setup_preview',{activate:[{kind:'document',alias:'notes'}]},h.context,client,new SetupApprovals());
+ expect(result.action).toBe('preview_activation');
+ expect(commands).toHaveLength(1);
+ expect(commands[0]).toMatchObject({action:'preview_activation',resources:[{kind:'document',alias:'notes'}]});
+});
 test('native resolution waits for successful Core approval ACK before apply',async()=>{
  const id=randomUUID(),digest='a'.repeat(64),h=host(),approvals=new SetupApprovals(),events:string[]=[];
  let ack:(()=>void)|undefined;

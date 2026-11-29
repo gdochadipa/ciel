@@ -30,7 +30,10 @@ function difference(before:unknown,after:unknown,depth=0):unknown {
 export function setupApprovalDescription(preview:Record<string,unknown>):string {
  if(typeof preview.preview_digest!=='string'||!/^[a-f0-9]{64}$/u.test(preview.preview_digest))fail();
  const diff=difference(registry(preview.before),registry(preview.after));
- const description=`Read-only registry diff; version refreshed. No Google write or activation. Digest ${preview.preview_digest}\n${JSON.stringify(diff)}`;
+ const purpose=preview.action==='request_source_activation'
+  ? 'Authorize source activation request. Tests/review/start still required.'
+  : 'Registry/permissions diff; version refreshed. No Google write or activation.';
+ const description=`${purpose} Digest ${preview.preview_digest}\n${JSON.stringify(diff)}`;
  if(description.length>512)throw new Error('SETUP_APPROVAL_PREVIEW_TOO_LARGE');
  return description;
 }

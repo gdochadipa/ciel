@@ -5,6 +5,11 @@ const sheet={kind:'spreadsheet',alias:'operations',url:'https://docs.google.com/
 const doc={kind:'document',alias:'notes',url:'https://docs.google.com/document/d/synthetic-doc/edit?usp=sharing'};
 
 describe('bounded setup target preparation',()=>{
+ test('forwards explicit owner permission without treating it as an activation',()=>{
+  expect(prepareSetupTargets({resources:[{...doc,permission:'read_write'}]})).toEqual({status:'ready',resources:[
+   {kind:'document',alias:'notes',id:'synthetic-doc',permission:'read_write'},
+  ]});
+ });
  test('extracts IDs, preserves gid zero and returns a normalized read-selection intent',()=>{
   const input={resources:[sheet,doc]};
   const before=structuredClone(input);

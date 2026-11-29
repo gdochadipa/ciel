@@ -17,8 +17,9 @@ pub async fn summary(bus: &CommandBus, p: SheetSummary) -> Result<Value, CoreErr
         .find(|v| v.name == p.view)
         .ok_or_else(CoreError::invalid)?;
     tokio::time::timeout(std::time::Duration::from_secs(4), async {
-        let book = bus.source.read(s).await?;
-        projection::validate(s, &book)?;
+        let selected = bus.read_selection(s, &[&v.name])?;
+        let book = bus.source.read(&selected).await?;
+        projection::validate(&selected, &book)?;
         let records = projection::project(s, v, &book, &bus.registry.version)?;
         let packet = sheets_summary::context(
             s,

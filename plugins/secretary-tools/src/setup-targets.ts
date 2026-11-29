@@ -13,8 +13,9 @@ export class SetupInputError extends Error {
  constructor(readonly code:SetupInputCode){super(code);this.name='SetupInputError';}
 }
 
-type DocumentTarget={kind:'document';alias:string;id:string};
-type SpreadsheetDraft={kind:'spreadsheet';alias:string;id:string;view:string;sheet_id?:number;title?:string;range?:string};
+export type ResourcePermission='read_only'|'read_write';
+type DocumentTarget={kind:'document';alias:string;id:string;permission?:ResourcePermission};
+type SpreadsheetDraft={kind:'spreadsheet';alias:string;id:string;view:string;sheet_id?:number;title?:string;range?:string;permission?:ResourcePermission;writable_range?:string;create_tabs?:boolean};
 type SpreadsheetTarget=SpreadsheetDraft & {sheet_id:number;title:string;range:string};
 export type SetupTarget=DocumentTarget|SpreadsheetTarget;
 type MissingField={resource_index:number;fields:Array<'sheet_id'|'title'|'range'>};
@@ -47,6 +48,11 @@ function name(value:unknown):string {
 }
 function sheetId(value:unknown):number {
  if(typeof value!=='number' || !Number.isSafeInteger(value) || value<0)fail(SetupInputCode.InvalidSheetId);
+ return value;
+}
+function permission(value:unknown):ResourcePermission|undefined {
+ if(value===undefined)return undefined;
+ if(value!=='read_only'&&value!=='read_write')fail();
  return value;
 }
 function selectedUrl(value:unknown,kind:'spreadsheet'|'document'):{id:string;url:URL} {
@@ -87,7 +93,7 @@ function rectangle(value:unknown):string {
  return `${startColumn}${startRow}:${endColumn}${endRow}`;
 }
 function spreadsheet(input:Record<string,unknown>):SpreadsheetDraft {
- keys(input,['kind','alias','url','view','sheet_id','title','range']);
+ keys(input,['kind','alias','url','view','sheet_id','title','range','permission','writable_range','create_tabs']);
  const selected=selectedUrl(input.url,'spreadsheet');
  const fromUrl=urlSheetId(selected.url);
  const explicit=input.sheet_id===undefined?undefined:sheetId(input.sheet_id);
@@ -97,6 +103,16 @@ function spreadsheet(input:Record<string,unknown>):SpreadsheetDraft {
  if(gid!==undefined)result.sheet_id=gid;
  if(input.title!==undefined)result.title=text(input.title,100);
  if(input.range!==undefined)result.range=rectangle(input.range);
+ const selectedPermission=permission(input.permission);
+ if(selectedPermission!==undefined)result.permission=selectedPermission;
+ if(input.writable_range!==undefined){
+  if(selectedPermission!=='read_write')fail();
+  result.writable_range=rectangle(input.writable_range);
+ }
+ if(input.create_tabs!==undefined){
+  if(typeof input.create_tabs!=='boolean'||(input.create_tabs&&selectedPermission!=='read_write'))fail();
+  result.create_tabs=input.create_tabs;
+ }
  return result;
 }
 function complete(target:SpreadsheetDraft):target is SpreadsheetTarget {
@@ -123,8 +139,10 @@ export function prepareSetupTargets(value:unknown):SetupTargetsResult {
   const input=record(item);
   if(input.kind==='spreadsheet')return spreadsheet(input);
   if(input.kind!=='document')return fail();
-  keys(input,['kind','alias','url']);
-  return {kind:'document',alias:name(input.alias),id:selectedUrl(input.url,'document').id};
+  keys(input,['kind','alias','url','permission']);
+  const selectedPermission=permission(input.permission);
+  return {kind:'document',alias:name(input.alias),id:selectedUrl(input.url,'document').id,
+   ...(selectedPermission===undefined?{}:{permission:selectedPermission})};
  });
  unique(resources);
  const ready:SetupTarget[]=[],missing:MissingField[]=[];

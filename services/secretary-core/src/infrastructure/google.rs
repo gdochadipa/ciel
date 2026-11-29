@@ -1,4 +1,5 @@
 pub use crate::application::ports::WriteOutcome;
+mod policy;
 use crate::domain::{error::CoreError, registry::Spreadsheet};
 use futures_util::StreamExt;
 use serde::Deserialize;
@@ -20,6 +21,7 @@ pub struct GoogleClient {
     docs_base: Arc<str>,
     auth: Arc<Auth>,
     read_only: bool,
+    registration_policy: Option<Arc<dyn crate::application::ports::RegistrySetupPort>>,
 }
 enum Auth {
     Static(String),
@@ -74,6 +76,7 @@ impl GoogleClient {
             docs_base: base.trim_end_matches('/').into(),
             auth: Arc::new(Auth::Static(token.into())),
             read_only: false,
+            registration_policy: None,
         })
     }
     pub fn service_account(email: String, pem: &str) -> Result<Self, String> {
@@ -168,6 +171,7 @@ impl GoogleClient {
                 cache: tokio::sync::Mutex::new(None),
             }),
             read_only,
+            registration_policy: None,
         })
     }
     async fn token(&self) -> Result<String, CoreError> {
@@ -204,7 +208,7 @@ impl GoogleClient {
                     .await
                     .map_err(|_| CoreError::upstream())?;
                 if !response.status().is_success() {
-                    return Err(CoreError::upstream());
+                    return Err(CoreError::google_status(response.status().as_u16()));
                 }
                 let body = bounded(response).await?;
                 let token = body["access_token"]
@@ -234,8 +238,10 @@ impl GoogleClient {
         &self,
         document: &crate::domain::registry::Document,
     ) -> Result<Value, CoreError> {
+        self.check_document(document)?;
         tokio::time::timeout(Duration::from_secs(10), async {
             let token = self.token().await?;
+            self.check_document(document)?;
             let response = self
                 .client
                 .get(format!("{}/documents/{}", self.docs_base, document.id))
@@ -246,14 +252,21 @@ impl GoogleClient {
                 ])
                 .send()
                 .await
-                .map_err(|_| CoreError::upstream())?;
+                .map_err(transport)?;
             if !response.status().is_success() {
-                return Err(CoreError::upstream());
+                return Err(CoreError::google_status(response.status().as_u16()));
             }
-            bounded(response).await
+            let value = bounded(response).await?;
+            self.check_document(document)?;
+            Ok(value)
         })
         .await
-        .map_err(|_| CoreError::upstream())?
+        .map_err(|_| {
+            CoreError(
+                crate::domain::error::ErrorKind::ProviderUnavailable,
+                "google_timeout",
+            )
+        })?
     }
     pub async fn write_document(
         &self,
@@ -302,16 +315,20 @@ impl GoogleClient {
         s: &Spreadsheet,
         p: Option<&crate::domain::operation::Preview>,
     ) -> Result<Value, CoreError> {
+        self.check_sheet(s)?;
         tokio::time::timeout(Duration::from_secs(10), async {
             let token = self.token().await?;
             let mut query = vec![("includeGridData", "false".to_owned()), ("fields", "spreadsheetId,sheets(properties(sheetId,title,sheetType,gridProperties(rowCount,columnCount)))".to_owned())];
             if let Some(p) = p {
                 query = vec![("includeGridData", "true".to_owned()), ("fields", "spreadsheetId,sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(userEnteredValue))))".to_owned()), ("ranges", format!("'{}'!A1:{}1", p.view.replace('\'', "''"), (b'A' + p.after["columns"].as_u64().ok_or_else(CoreError::invalid)? as u8 - 1) as char))];
             }
-            let response = self.client.get(format!("{}/spreadsheets/{}", self.base, s.id)).bearer_auth(token).query(&query).send().await.map_err(|_| CoreError::upstream())?;
-            if !response.status().is_success() { return Err(CoreError::upstream()); }
-            bounded(response).await
-        }).await.map_err(|_| CoreError::upstream())?
+            self.check_sheet(s)?;
+            let response = self.client.get(format!("{}/spreadsheets/{}", self.base, s.id)).bearer_auth(token).query(&query).send().await.map_err(transport)?;
+            if !response.status().is_success() { return Err(CoreError::google_status(response.status().as_u16())); }
+            let value=bounded(response).await?;
+            self.check_sheet(s)?;
+            Ok(value)
+        }).await.map_err(|_| CoreError(crate::domain::error::ErrorKind::ProviderUnavailable,"google_timeout"))?
     }
     async fn write_batch(
         &self,
@@ -359,7 +376,12 @@ impl GoogleClient {
         // Bound whole operation, including OAuth and retries, independently of socket timeout.
         tokio::time::timeout(Duration::from_secs(10), self.read_inner(s))
             .await
-            .map_err(|_| CoreError::upstream())?
+            .map_err(|_| {
+                CoreError(
+                    crate::domain::error::ErrorKind::ProviderUnavailable,
+                    "google_timeout",
+                )
+            })?
     }
     /// Exactly one send. Any ambiguous transport/server outcome must be reconciled by row operation_id.
     pub async fn write_values(
@@ -449,6 +471,7 @@ impl GoogleClient {
         }
     }
     async fn read_inner(&self, s: &Spreadsheet) -> Result<Value, CoreError> {
+        self.check_sheet(s)?;
         let token = self.token().await?;
         let mut params=vec![("includeGridData".to_owned(),"true".to_owned()),("fields".to_owned(),"spreadsheetId,sheets(properties(sheetId,title),merges,data(startRow,startColumn,rowData(values(userEnteredValue,effectiveValue,formattedValue))))".to_owned())];
         for v in &s.views {
@@ -457,7 +480,9 @@ impl GoogleClient {
                 format!("'{}'!{}", v.title.replace('\'', "''"), v.range),
             ))
         }
+        let mut last = CoreError::upstream();
         for attempt in 0..=2 {
+            self.check_sheet(s)?;
             let response = self
                 .client
                 .get(format!("{}/spreadsheets/{}", self.base, s.id))
@@ -466,17 +491,36 @@ impl GoogleClient {
                 .send()
                 .await;
             match response {
-                Ok(r) if r.status().is_success() => return bounded(r).await,
-                Ok(r) if r.status().as_u16() == 429 || r.status().is_server_error() => {}
-                Err(e) if e.is_timeout() || e.is_connect() => {}
-                _ => return Err(CoreError::upstream()),
+                Ok(r) if r.status().is_success() => {
+                    let value = bounded(r).await?;
+                    self.check_sheet(s)?;
+                    return Ok(value);
+                }
+                Ok(r) if r.status().as_u16() == 429 || r.status().is_server_error() => {
+                    last = CoreError::google_status(r.status().as_u16());
+                }
+                Ok(r) => return Err(CoreError::google_status(r.status().as_u16())),
+                Err(e) if e.is_timeout() || e.is_connect() => {
+                    last = transport(e);
+                }
+                Err(e) => return Err(transport(e)),
             }
             if attempt < 2 {
                 tokio::time::sleep(Duration::from_millis(100 * (1 << attempt))).await;
             }
         }
-        Err(CoreError::upstream())
+        Err(last)
     }
+}
+fn transport(error: reqwest::Error) -> CoreError {
+    CoreError(
+        crate::domain::error::ErrorKind::ProviderUnavailable,
+        if error.is_timeout() {
+            "google_timeout"
+        } else {
+            "google_transport"
+        },
+    )
 }
 async fn bounded(response: reqwest::Response) -> Result<Value, CoreError> {
     const MAX: usize = 2 * 1024 * 1024;

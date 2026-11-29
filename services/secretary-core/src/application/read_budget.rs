@@ -115,7 +115,10 @@ pub(crate) fn model_result(result: Result<Value, CoreError>) -> Value {
     match result {
         Ok(data) => json!({"ok":true,"data":data}),
         Err(error) => {
-            json!({"ok":false,"error":{"code":error.1,"message":error.1,"retryable":false}})
+            let mut public = error.public_error();
+            // Automatic bridge retry would consume a new owner task reservation.
+            public["retryable"] = json!(false);
+            json!({"ok":false,"error":public})
         }
     }
 }

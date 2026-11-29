@@ -116,6 +116,11 @@ registers Sheets/Docs from URLs through immutable previews and native owner
 approval. Setup mode exposes only these three tools; normal mode retains its
 33 business/task factories with existing qualification gates. All setup defaults
 are off. See [the operator tutorial](https://github.com/gdochadipa/ciel/blob/main/SETUP.md#bounded-native-setup)
-and [protocol](https://github.com/gdochadipa/ciel/blob/main/contracts/registry-setup.md). Production admission and migration
-from setup-bound state remain separate; package verification does not prove live
+and [protocol](https://github.com/gdochadipa/ciel/blob/main/contracts/registry-setup.md).
+The permission menu reuses saved per-resource read/read-write choices, records
+source activation requests separately, and reports safe provider diagnostics.
+Protected read admission can explicitly adopt setup history and retain budget
+accounting; desired additions remain separate from admitted access. Production
+write activation and post-test owner confirmation are still pending. Package
+verification does not prove live
 owner approval, Google access or source activation.

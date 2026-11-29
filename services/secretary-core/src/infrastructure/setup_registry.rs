@@ -29,6 +29,23 @@ pub struct SetupRegistry {
 }
 
 impl SetupRegistry {
+    /// Open a source-management adapter that holds no additional runtime handle.
+    ///
+    /// Protected runtime authority already pins the state directory. Each bounded
+    /// synchronous IO reopens and checks its original identity, then closes every
+    /// handle before an await or the next runtime descriptor observation.
+    ///
+    /// # Errors
+    /// Rejects unsafe directories using the same policy as setup-only publication.
+    pub fn open_transient(path: &Path) -> Result<impl RegistrySetupPort, CoreError> {
+        let held = Self::open(path)?;
+        let metadata = held.directory.metadata().map_err(|_| unavailable())?;
+        Ok(TransientRegistry {
+            path: path.into(),
+            device: metadata.dev(),
+            inode: metadata.ino(),
+        })
+    }
     /// Hold a private directory, validating each ancestor without following links.
     ///
     /// # Errors
@@ -90,8 +107,8 @@ impl SetupRegistry {
         }
         let registry: Registry = super::config::decode(&bytes).map_err(|_| unavailable())?;
         registry
-            .validate_read_only()
-            .map_err(|_| CoreError(ErrorKind::Forbidden, "setup_readonly_registry_required"))?;
+            .validate()
+            .map_err(|_| CoreError(ErrorKind::Forbidden, "setup_invalid_registry"))?;
         if durable {
             file.sync_all().map_err(|_| unavailable())?;
             self.directory.sync_all().map_err(|_| unavailable())?;
@@ -104,7 +121,7 @@ impl SetupRegistry {
     }
     fn write(&self, revision: &str, registry: &Registry) -> RegistrySetupWrite {
         use RegistrySetupWrite::*;
-        if registry.validate_read_only().is_err() {
+        if registry.validate().is_err() {
             return KnownFailure;
         }
         let Ok(bytes) = serde_json::to_vec_pretty(registry) else {
@@ -169,6 +186,36 @@ impl SetupRegistry {
         // Only this operation's exclusive temporary name can be removed.
         let _ = unsafe { libc::unlinkat(self.directory.as_raw_fd(), name.as_ptr(), 0) };
         result
+    }
+}
+
+struct TransientRegistry {
+    path: PathBuf,
+    device: u64,
+    inode: u64,
+}
+impl TransientRegistry {
+    fn open(&self) -> Result<SetupRegistry, CoreError> {
+        let current = SetupRegistry::open(&self.path)?;
+        let metadata = current.directory.metadata().map_err(|_| unavailable())?;
+        if metadata.dev() != self.device || metadata.ino() != self.inode {
+            return Err(unavailable());
+        }
+        Ok(current)
+    }
+}
+impl RegistrySetupPort for TransientRegistry {
+    fn snapshot(&self) -> Result<RegistrySetupSnapshot, CoreError> {
+        self.open()?.snapshot()
+    }
+    fn observe(&self) -> Result<RegistrySetupSnapshot, CoreError> {
+        self.open()?.observe()
+    }
+    fn publish(&self, revision: &str, registry: &Registry) -> RegistrySetupWrite {
+        match self.open() {
+            Ok(target) => target.publish(revision, registry),
+            Err(_) => RegistrySetupWrite::KnownFailure,
+        }
     }
 }
 

@@ -92,7 +92,15 @@ pub(super) fn binding(
         &manifest.release_file,
     ] {
         let info = prepared.snapshot.files.input_stamp(name)?;
-        protected_files.insert(name, file_binding(info));
+        protected_files.insert(name.as_str(), file_binding(info));
+    }
+    if let Some(path) = manifest
+        .setup_transition
+        .as_ref()
+        .and_then(|t| t.management_key_file.as_deref())
+    {
+        let info = prepared.snapshot.files.input_stamp(path)?;
+        protected_files.insert(path, file_binding(info));
     }
     let state = prepared
         .snapshot
@@ -122,6 +130,11 @@ pub(super) fn binding(
         "docs_endpoint": "https://docs.googleapis.com/v1",
         "token_endpoint": "https://oauth2.googleapis.com/token"
     });
+    // Legacy manifests retain their exact binding. Explicit adoption is covered
+    // by every qualification/review/start comparison when the selector is present.
+    if let Some(transition) = &manifest.setup_transition {
+        value["setup_transition"] = json!(transition);
+    }
     value.sort_all_objects();
     let encoded = serde_json::to_vec(&value).map_err(|_| "admission_binding_invalid")?;
     prepared.check_pre_runtime()?;

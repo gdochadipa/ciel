@@ -58,6 +58,14 @@ class BoundedSetup(unittest.TestCase):
         repeated = install.setup_selection(agents, bindings, 'owner-agent', current_approval=route)
         self.assertEqual(repeated[3], route)
 
+    def test_direct_owner_approval_route_is_not_limited_to_whatsapp(self):
+        agents, _ = self.fixture()
+        bindings = [{'agentId': 'owner-agent', 'match': {'channel': 'telegram',
+                    'peer': {'kind': 'direct', 'id': '123456789'}}}]
+        result = install.setup_selection(agents, bindings, 'owner-agent')
+        self.assertEqual(result[1], '123456789')
+        self.assertEqual(result[3]['targets'], [{'channel': 'telegram', 'to': '123456789'}])
+
     def test_existing_allowlist_is_extended_without_conflicting_also_allow(self):
         field, names = install.setup_tool_policy({'allow': ['existing'], 'deny': ['exec']})
         self.assertEqual(field, 'allow')
@@ -71,7 +79,7 @@ class BoundedSetup(unittest.TestCase):
                      'peer': {'kind': 'direct', 'id': '+15555550124'}}}],
                     [{'agentId': 'owner-agent', 'match': {'channel': 'whatsapp', 'peer': {'kind': 'group', 'id': 'private'}}}],
                     [{'agentId': 'owner-agent', 'match': {'channel': 'whatsapp'}}]):
-            with self.assertRaisesRegex(install.InstallerError, 'unambiguous direct WhatsApp'):
+            with self.assertRaisesRegex(install.InstallerError, 'unambiguous direct owner'):
                 install.setup_selection(agents, bad, 'owner-agent')
 
     def test_preserves_foreign_approval_routes_owner_and_enabled_authority(self):

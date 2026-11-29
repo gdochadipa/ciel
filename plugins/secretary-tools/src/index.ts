@@ -142,7 +142,9 @@ const entry=defineToolPlugin({
   summaryMemoryEnabled:Type.Optional(Type.Boolean({default:false})),
   readOnlyRuntime:Type.Optional(Type.Boolean({default:false})),
   setupOnly:Type.Optional(Type.Boolean({default:false})),
+  setupManagementEnabled:Type.Optional(Type.Boolean({default:false})),
   setupAgentId:Type.Optional(Type.String({minLength:1,maxLength:256})),
+  setupChannel:Type.Optional(Type.String({minLength:1,maxLength:64,pattern:'^[a-z][a-z0-9_-]{0,63}$',default:'whatsapp'})),
   setupKeyFile:Type.Optional(Type.String({minLength:1,maxLength:4096})),
  },{additionalProperties:false}),
  tools:tool=>allToolNames.map(name=>tool({
@@ -155,11 +157,11 @@ const entry=defineToolPlugin({
 // explicitly opt runtime factories into the SDK's host-bound v2 authority.
 entry.register=(api)=>{
  if(api.pluginConfig?.setupOnly===true)registerNativeSessionLifecycle(api);else registerNativeTaskLifecycle(api);
- const runtimeNames=api.pluginConfig?.setupOnly===true?setupToolNames:businessToolNames;
- for(const name of runtimeNames)api.registerTool({contextVersion:2,create:context=>api.pluginConfig?.setupOnly===true&&context.agentId!==api.pluginConfig?.setupAgentId?null:createTool(api,context,name)},{name});
+ const runtimeNames=api.pluginConfig?.setupOnly===true?setupToolNames:api.pluginConfig?.setupManagementEnabled===true?allToolNames:businessToolNames;
+ for(const name of runtimeNames)api.registerTool({contextVersion:2,create:context=>isSetupTool(name)&&context.agentId!==api.pluginConfig?.setupAgentId?null:createTool(api,context,name)},{name});
  api.on('before_tool_call',async(event,context)=>{
   if(isSetupTool(event.toolName)){
-   if(api.pluginConfig?.setupOnly!==true)return {block:true,blockReason:'Ciel setup profile is disabled'};
+   if(api.pluginConfig?.setupOnly!==true&&api.pluginConfig?.setupManagementEnabled!==true)return {block:true,blockReason:'Ciel setup profile is disabled'};
    if(event.toolName!=='ciel_setup_apply')return;
    try {
     const native=authorityFor(api).capture(event.toolName,context),client=setupToolClient(api,native,context.abortSignal);
