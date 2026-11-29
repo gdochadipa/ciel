@@ -16,6 +16,8 @@ Project instructions start at [AGENTS.md](AGENTS.md). Versioned rules cover
 [memory](.agent/rules/memory.md) and [processing](.agent/rules/processing.md).
 Design notes, progress, glossary and task records stay local and are not required
 to build or stage a release.
+The [project memory](docs/PROJECT_MEMORY.md) summarizes implemented
+features, verification boundaries, remaining work and code entry points.
 
 ## Capabilities and boundaries
 
