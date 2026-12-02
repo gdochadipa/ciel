@@ -184,6 +184,316 @@ async fn explicit_write_permission_is_previewed_and_persisted_without_activation
 }
 
 #[tokio::test]
+async fn saved_writable_doc_activates_only_its_exact_read_snapshot() {
+    let f = Fixture::new(false).await;
+    let registration = id();
+    let p = f
+        .setup
+        .execute(SetupCommand::Preview {
+            operation_id: registration.clone(),
+            selection: serde_json::from_value(json!({"resources":[{
+                "kind":"document","alias":"notes","id":"fixture_doc","permission":"read_write"
+            }]}))
+            .unwrap(),
+        })
+        .await
+        .unwrap();
+    f.approve(&registration, p["preview_digest"].as_str().unwrap())
+        .await;
+    f.apply(&registration).await.unwrap();
+    let saved = f.target.snapshot().unwrap();
+    let activation = id();
+    let command = || {
+        serde_json::from_value(json!({
+            "action":"preview_activation","operation_id":activation,
+            "resources":[{"kind":"document","alias":"notes"}]
+        }))
+        .unwrap()
+    };
+    let p = f.setup.execute(command()).await.unwrap();
+    assert_eq!(
+        p["saved_permissions"],
+        json!([{
+            "kind":"document","alias":"notes","view":null,"permission":"read_write"
+        }])
+    );
+    assert_eq!(
+        p["after"]["documents"],
+        json!([{
+            "alias":"notes","id":"fixture_doc","readable":true,"writable":false
+        }])
+    );
+    f.approve(&activation, p["preview_digest"].as_str().unwrap())
+        .await;
+    assert_eq!(
+        f.apply(&activation).await.unwrap()["activation_requested"],
+        true
+    );
+    let replay = f.setup.execute(command()).await.unwrap();
+    assert_eq!(replay["after"], p["after"]);
+    assert_eq!(replay["preview_digest"], p["preview_digest"]);
+    assert_eq!(replay["saved_permissions"], p["saved_permissions"]);
+    assert_eq!(f.target.snapshot().unwrap().revision, saved.revision);
+    assert!(f.target.snapshot().unwrap().registry.unwrap().documents[0].writable);
+    assert_eq!(f.target.sends.load(Ordering::SeqCst), 1);
+    let registry = serde_json::from_value(p["after"].clone()).unwrap();
+    let path = f.dir.path().to_owned();
+    drop(f.setup);
+    drop(f.journal);
+    let journal = Journal::open_read_only_from_setup(
+        &path,
+        "owner",
+        "deployment-1",
+        "agent",
+        &activation,
+        &registry,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        journal.get(&registration).await.unwrap().state.as_str(),
+        "applied"
+    );
+    assert_eq!(
+        journal.get(&activation).await.unwrap().preview.after,
+        p["after"]
+    );
+}
+
+#[tokio::test]
+async fn saved_writable_grid_activates_reads_and_retains_active_siblings() {
+    let f = Fixture::new(false).await;
+    for (view, permission) in [("keep", "read_only"), ("edit", "read_write")] {
+        let op = id();
+        let p = f
+            .setup
+            .execute(SetupCommand::Preview {
+                operation_id: op.clone(),
+                selection: serde_json::from_value(json!({"resources":[{
+                    "kind":"spreadsheet","alias":"book","id":"sheet","view":view,
+                    "sheet_id":0,"title":"Data","range":"A1:B3",
+                    "permission":permission,"create_tabs":permission == "read_write"
+                }]}))
+                .unwrap(),
+            })
+            .await
+            .unwrap();
+        f.approve(&op, p["preview_digest"].as_str().unwrap()).await;
+        f.apply(&op).await.unwrap();
+    }
+    let saved = f.target.snapshot().unwrap();
+    let first = id();
+    let p = f
+        .setup
+        .execute(
+            serde_json::from_value(json!({
+                "action":"preview_activation","operation_id":first,
+                "resources":[{"kind":"spreadsheet","alias":"book","view":"keep"}]
+            }))
+            .unwrap(),
+        )
+        .await
+        .expect("tab creation must not prevent a read activation");
+    let active = serde_json::from_value(p["after"].clone()).unwrap();
+    let bus = CommandBus::new_read_only(
+        active,
+        "owner".into(),
+        secretary_core::GoogleClient::static_token("http://127.0.0.1:1", "unused").unwrap(),
+    )
+    .unwrap()
+    .with_setup_management(f.setup)
+    .unwrap();
+    let activation = id();
+    let p = bus
+        .execute(Command::Setup(
+            serde_json::from_value(json!({
+                "action":"preview_activation","operation_id":activation,
+                "resources":[{"kind":"spreadsheet","alias":"book","view":"edit"}]
+            }))
+            .unwrap(),
+        ))
+        .await
+        .unwrap();
+    let sheet = &p["after"]["spreadsheets"][0];
+    assert_eq!(sheet["id"], "sheet");
+    assert_eq!(sheet["create_tabs"], false);
+    let views = sheet["views"].as_array().unwrap();
+    assert_eq!(views.len(), 2);
+    for name in ["keep", "edit"] {
+        let view = views.iter().find(|v| v["name"] == name).unwrap();
+        assert_eq!(view["sheet_id"], 0);
+        assert_eq!(view["title"], "Data");
+        assert_eq!(view["range"], "A1:B3");
+        assert_eq!(view["kind"], "grid");
+        assert!(view.get("writable_range").is_none());
+        assert!(view.get("write_schema").is_none());
+    }
+    assert_eq!(f.target.snapshot().unwrap().revision, saved.revision);
+    let desired = f.target.snapshot().unwrap().registry.unwrap();
+    assert!(desired.spreadsheets[0].create_tabs);
+    assert_eq!(
+        desired.spreadsheets[0].views[1].writable_range.as_deref(),
+        Some("A1:B3")
+    );
+    assert_eq!(f.target.sends.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn unsupported_activation_rejects_the_whole_request_and_keeps_active_reads() {
+    let f = Fixture::new(false).await;
+    let registration = id();
+    let p = f
+        .setup
+        .execute(SetupCommand::Preview {
+            operation_id: registration.clone(),
+            selection: serde_json::from_value(json!({"resources":[{
+                "kind":"spreadsheet","alias":"book","id":"sheet","view":"keep",
+                "sheet_id":0,"title":"Keep","range":"A1:A1"
+            }]}))
+            .unwrap(),
+        })
+        .await
+        .unwrap();
+    f.approve(&registration, p["preview_digest"].as_str().unwrap())
+        .await;
+    f.apply(&registration).await.unwrap();
+    let snapshot = f.target.snapshot().unwrap();
+    let active = snapshot.registry.unwrap();
+    let mut saved = active.clone();
+    let legacy: Registry =
+        serde_json::from_str(include_str!("../../../config/spreadsheets.example.json")).unwrap();
+    saved.spreadsheets[0].views.push(
+        legacy.spreadsheets[0]
+            .views
+            .iter()
+            .find(|v| v.name == "tasks")
+            .unwrap()
+            .clone(),
+    );
+    assert_eq!(
+        f.target.publish(&snapshot.revision, &saved),
+        RegistrySetupWrite::Applied
+    );
+    let revision = f.target.snapshot().unwrap().revision;
+    let sends = f.target.sends.load(Ordering::SeqCst);
+    let bus = CommandBus::new_read_only(active, "owner".into(), SelectedViewSource)
+        .unwrap()
+        .with_setup_management(f.setup)
+        .unwrap();
+    let rejected = id();
+    let error = bus
+        .execute(Command::Setup(
+            serde_json::from_value(json!({
+                "action":"preview_activation","operation_id":rejected,
+                "resources":[{"kind":"spreadsheet","alias":"book"}]
+            }))
+            .unwrap(),
+        ))
+        .await
+        .unwrap_err();
+    assert_eq!(error.1, "setup_activation_unsupported_view");
+    assert!(f.journal.get(&rejected).await.is_err());
+    let menu = bus
+        .execute(Command::Setup(
+            serde_json::from_value(json!({"action":"menu"})).unwrap(),
+        ))
+        .await
+        .unwrap();
+    let rows = menu["menu"]["resources"].as_array().unwrap();
+    assert_eq!(
+        rows.iter().find(|r| r["view"] == "tasks").unwrap()["read_activation_supported"],
+        false
+    );
+    assert_eq!(
+        rows.iter().find(|r| r["view"] == "keep").unwrap()["activation"],
+        "read_only"
+    );
+    assert!(bus
+        .execute(Command::Read(secretary_core::application::commands::Read {
+            spreadsheet: "book".into(),
+            view: "keep".into(),
+            limit: Some(1),
+            cursor: None,
+        }))
+        .await
+        .is_ok());
+    let supported = bus
+        .execute(Command::Setup(
+            serde_json::from_value(json!({
+                "action":"preview_activation","operation_id":id(),
+                "resources":[{"kind":"spreadsheet","alias":"book","view":"keep"}]
+            }))
+            .unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        supported["after"]["spreadsheets"][0]["views"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(f.target.snapshot().unwrap().revision, revision);
+    assert_eq!(f.target.sends.load(Ordering::SeqCst), sends);
+}
+
+#[tokio::test]
+async fn legacy_activation_replay_preserves_its_original_write_grants_and_digest() {
+    let f = Fixture::new(false).await;
+    let registration = id();
+    let p = f
+        .setup
+        .execute(SetupCommand::Preview {
+            operation_id: registration.clone(),
+            selection: serde_json::from_value(json!({"resources":[{
+                "kind":"document","alias":"notes","id":"fixture_doc","permission":"read_write"
+            }]}))
+            .unwrap(),
+        })
+        .await
+        .unwrap();
+    f.approve(&registration, p["preview_digest"].as_str().unwrap())
+        .await;
+    f.apply(&registration).await.unwrap();
+    let snapshot = f.target.snapshot().unwrap();
+    let saved = snapshot.registry.unwrap();
+    let operation_id = id();
+    let resources = json!([{"kind":"document","alias":"notes"}]);
+    // Seed an old-version intent through the real journal's public API. An
+    // upgrade must replay its exact scope, not narrow and rehash old consent.
+    let mut old = f.journal.get(&registration).await.unwrap().preview;
+    old.operation_id = operation_id.clone();
+    old.action = "request_source_activation".into();
+    old.view = "activation".into();
+    old.fields["selection"] = json!({"activation":resources});
+    old.before = Value::Null;
+    old.after = serde_json::to_value(&saved).unwrap();
+    old.mapping_version = saved.version.clone();
+    old.source_revision = snapshot.revision;
+    let old = f.journal.create(old).await.unwrap();
+    f.approve(&operation_id, &old.preview_digest).await;
+    let command = |operation_id: &str| {
+        serde_json::from_value(json!({
+            "action":"preview_activation","operation_id":operation_id,"resources":resources
+        }))
+        .unwrap()
+    };
+    let replay = f.setup.execute(command(&operation_id)).await.unwrap();
+    assert_eq!(replay["after"], old.after);
+    assert_eq!(replay["preview_digest"], old.preview_digest);
+    assert_eq!(replay["state"], "approved");
+    let fresh = f.setup.execute(command(&id())).await.unwrap();
+    assert_eq!(fresh["after"]["documents"][0]["writable"], false);
+    assert_ne!(fresh["preview_digest"], old.preview_digest);
+    assert_eq!(
+        f.journal.get(&operation_id).await.unwrap().preview.after["documents"][0]["writable"],
+        true
+    );
+    assert_eq!(f.target.sends.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
 async fn admitted_readonly_transition_retains_setup_history_and_principal_binding() {
     let f = Fixture::new(false).await;
     let op = id();

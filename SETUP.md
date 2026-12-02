@@ -146,6 +146,16 @@ argument. Run the existing protected qualification/review/start procedure from
 the [admission contract](contracts/readonly-admission.md). Removing the setup
 override alone cannot grant admission.
 
+Saved **Read and edit** permissions can be retained while activating only reads.
+The activation preview explicitly offers read-only access; editing remains
+inactive and untested. It does not change the saved write area or tab-creation
+choice. If editing activation was requested specifically, explain that it is
+unavailable and offer read activation separately. For an unsupported table view,
+the whole activation request is rejected; use the menu's
+`read_activation_supported` field to choose a supported view explicitly. Existing
+active resources remain available. Old previews containing write grants need a
+fresh read-only preview and owner approval; their history/digests stay unchanged.
+
 After explicit operator configuration, `readOnlyRuntime:true`,
 `setupManagementEnabled:true` and `setupOnly:false` keep the three setup tools
 beside existing business tools for the selected agent. Preserve `setupAgentId`,

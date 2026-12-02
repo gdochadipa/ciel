@@ -30,7 +30,13 @@ tools. Authoring metadata declares all 36. Defaults are off.
   (spreadsheet selectors optionally choose a view) for a separate immutable owner
   activation request. It cannot mix new registrations/removals/permissions. The
   candidate retains still-registered admitted reads and adds only the selected
-  saved access. No provider IO, privilege change or runtime start occurs.
+  read access. Saved RW permissions remain unchanged; the exact approved
+  after-image strips Docs writes, tab creation and grid write grants before
+  strict readonly validation. No provider IO, privilege change or runtime start occurs.
+  Selected structured views reject the entire request with
+  `setup_activation_unsupported_view`; the menu identifies them with
+  `read_activation_supported:false`. Select supported views explicitly; active
+  siblings remain usable. Nothing is silently omitted or converted to a grid.
 - In admitted management, `ciel_setup_status {check:{kind,alias,view?}}` performs
   one actual read diagnostic of an admitted registered target. It shares the
   operator-created active read task and cumulative budget with ordinary reads.
@@ -131,6 +137,16 @@ it never publishes a registry or sends a provider request. `activation_requested
 with state applied means recorded consent only. Interrupted recording is resolved
 from retained intent without claiming runtime/provider success. Registration
 approval and activation request approval cannot be interchanged.
+New previews include a digest-bound `saved_permissions` snapshot for selected
+resources/views, separate from their narrowed activation after-image. Historical
+previews without that field retain their original shape and digest.
+Native approval states that activation is read-only, saved permissions are
+unchanged and writes remain inactive/untested. A specific request to activate
+editing must be reported as unavailable, not silently converted to read activation.
+Legacy previews and digests remain immutable. A legacy activation after-image
+containing write grants cannot receive a new native approval: prepare a fresh
+readonly preview and obtain a new owner decision. Never transform an approved
+after-image during admission.
 
 ## Protected setup to read-runtime adoption
 
@@ -164,8 +180,9 @@ protected descriptor checks are unchanged.
 The menu separates configured permission, admitted read snapshot, write testing
 and current connectivity. Provider diagnostics expose finite status/category/
 guidance, never raw provider bodies; 403/404 explanations retain uncertainty.
-Protected write admission and disposable write qualification remain pending;
-a saved read-write grant cannot pass read-only admission.
+Protected write admission and disposable write qualification remain pending.
+Saved read-write grants may coexist with an independently approved narrower read
+snapshot; the grants themselves can never pass read-only admission.
 
 ### Durable read checks and owner confirmation
 

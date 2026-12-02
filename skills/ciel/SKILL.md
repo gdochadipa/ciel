@@ -56,7 +56,16 @@ view selections. Use saved permissions; omit URLs and new permission choices.
 Then use the same native `ciel_setup_apply` approval workflow. An applied
 `activation_requested` means the request is recorded, not that Google was tested
 or a runtime started. Protected qualification/review/start must consume the exact
-request. Current protected startup supports reads; protected write activation remains unavailable. Explain that boundary when relevant.
+request. Activation offers reads only while preserving saved Read and edit
+permissions; writes remain inactive and untested. Explain both saved permission
+and proposed read access before approval. A request specifically to activate
+editing must be reported as unavailable; offer read activation separately.
+On `SETUP_ACTIVATION_UNSUPPORTED_VIEW` (Core: `setup_activation_unsupported_view`), inspect the menu's
+`read_activation_supported:false` rows, name the unsupported areas and help select
+supported views explicitly. The whole rejected request has no activation effect;
+already-active resources remain usable. Do not omit areas or convert table types.
+If a legacy activation preview contains write grants, obtain a fresh read-only
+preview and owner approval; preserve the old operation and digest.
 When the menu already shows the requested access as admitted, use that access;
 prepare a new activation request only for a changed or inactive selection.
 

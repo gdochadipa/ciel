@@ -29,7 +29,8 @@ pub enum ActivationResource {
 ///
 /// # Errors
 /// Rejects invalid/duplicate/oversized selections, unknown aliases/views, invalid
-/// saved data and an unsupported write-active baseline. No provider IO occurs.
+/// saved data, selected structured views and a write-active baseline. Saved
+/// permissions stay unchanged; no provider IO occurs.
 pub fn candidate(
     saved: &Registry,
     active: Option<&Registry>,
@@ -85,13 +86,16 @@ pub fn candidate(
         }
         match resource {
             ActivationResource::Document { alias } => {
-                let source = saved
+                let mut source = saved
                     .documents
                     .iter()
                     .find(|d| d.alias == *alias && d.readable)
-                    .ok_or_else(invalid)?;
+                    .ok_or_else(invalid)?
+                    .clone();
+                // Narrow the immutable activation intent, never the saved grant.
+                source.writable = false;
                 result.documents.retain(|d| d.alias != *alias);
-                result.documents.push(source.clone());
+                result.documents.push(source);
             }
             ActivationResource::Spreadsheet { alias, view } => {
                 let mut source = saved
@@ -105,6 +109,19 @@ pub fn candidate(
                 }
                 if source.views.is_empty() {
                     return Err(invalid());
+                }
+                // Structured tables require their schema and cannot be retyped or
+                // silently omitted from the owner's selected activation scope.
+                if source.views.iter().any(|view| view.structured()) {
+                    return Err(CoreError(
+                        ErrorKind::InvalidInput,
+                        "setup_activation_unsupported_view",
+                    ));
+                }
+                source.create_tabs = false;
+                for view in &mut source.views {
+                    view.writable_range = None;
+                    view.write_schema = None;
                 }
                 if let Some(old) = result
                     .spreadsheets
@@ -123,6 +140,6 @@ pub fn candidate(
             }
         }
     }
-    result.validate().map_err(|_| invalid())?;
+    result.validate_read_only().map_err(|_| invalid())?;
     Ok(result)
 }

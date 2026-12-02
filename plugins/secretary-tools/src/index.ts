@@ -168,6 +168,7 @@ entry.register=(api)=>{
     return {requireApproval:await setupApprovalsFor(api).prepare(event.params,native,client)};
    }catch(error:unknown){
     if(error instanceof Error&&error.message==='SETUP_APPROVAL_PREVIEW_TOO_LARGE')return {block:true,blockReason:'The complete registry diff exceeds the SDK approval display limit. Preview fewer resources; no registry change was applied.'};
+    if(error instanceof Error&&error.message==='SETUP_ACTIVATION_PREVIEW_REQUIRED')return {block:true,blockReason:'This activation preview includes write grants. Create a fresh read-only activation preview; saved permissions and historical approvals are unchanged.'};
     return {block:true,blockReason:'Current selected owner agent, its private approval route and an unexpired Ciel registry preview are required'};
    }
   }

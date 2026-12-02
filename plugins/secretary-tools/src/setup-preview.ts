@@ -46,6 +46,34 @@ function confirmationDescription(preview:Record<string,unknown>):string {
  if(JSON.stringify(target)!==JSON.stringify(confirmationTarget(after.target)))fail();
  return `Confirm read passed; write untested. No new access. Digest ${preview.preview_digest}\n${target.kind} ${target.alias}${target.view===undefined?'':`/${target.view}`}; file ${target.id}; test ${before.check_id}; checked ${new Date(before.checked_at*1000).toISOString()}`;
 }
+function savedPermissions(value:unknown):string {
+ if(value===undefined)return '';
+ if(!Array.isArray(value)||value.length===0||value.length>1024)fail();
+ const names=value.map((value:unknown)=>{
+  const row=object(value);
+  if((row.kind!=='document'&&row.kind!=='spreadsheet')||typeof row.alias!=='string'||!/^[A-Za-z0-9_-]{1,100}$/u.test(row.alias))fail();
+  if(row.permission!=='read_only'&&row.permission!=='read_write')fail();
+  if(row.kind==='spreadsheet'&&(typeof row.view!=='string'||!/^[A-Za-z0-9_-]{1,100}$/u.test(row.view)))fail();
+  if(row.kind==='document'&&row.view!=null)fail();
+  return `${row.alias}${row.kind==='spreadsheet'?`/${row.view}`:''}: ${row.permission==='read_write'?'Read and edit':'Read only'}`;
+ });
+ return ` Saved ${names.join('; ')}.`;
+}
+function activationPurpose(preview:Record<string,unknown>):string {
+ const r=registry(preview.after);
+ const reject=():never=>{throw new Error('SETUP_ACTIVATION_PREVIEW_REQUIRED');};
+ for(const row of Object.values(object(r.documents))){if(object(row).writable!==false)reject();}
+ for(const row of Object.values(object(r.spreadsheets))){
+  const sheet=object(row);if(sheet.create_tabs!==false)reject();
+  for(const row of Object.values(object(sheet.views))){
+   const view=object(row);
+   if(view.writable_range!=null||view.write_schema!=null||view.kind==='structured_tasks'||view.kind==='structured_payments')reject();
+  }
+ }
+ // Old activation intents keep their digest; an RW after-image needs a fresh
+ // readonly preview, never a new label over the old owner-approved scope.
+ return 'Read-only activation; saved permissions unchanged; writes inactive/untested. Tests/review/start pending.'+savedPermissions(preview.saved_permissions);
+}
 /** Full changed resource fields; unchanged registrations never consume prompt space. */
 export function setupApprovalDescription(preview:Record<string,unknown>):string {
  if(typeof preview.preview_digest!=='string'||!/^[a-f0-9]{64}$/u.test(preview.preview_digest))fail();
@@ -56,7 +84,7 @@ export function setupApprovalDescription(preview:Record<string,unknown>):string 
  }
  const diff=difference(registry(preview.before),registry(preview.after));
  const purpose=preview.action==='request_source_activation'
-  ? 'Authorize source activation request. Tests/review/start still required.'
+  ? activationPurpose(preview)
   : 'Registry/permissions diff; version refreshed. No Google write or activation.';
  const description=`${purpose} Digest ${preview.preview_digest}\n${JSON.stringify(diff)}`;
  if(description.length>512)throw new Error('SETUP_APPROVAL_PREVIEW_TOO_LARGE');

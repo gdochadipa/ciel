@@ -58,7 +58,9 @@ test('managed readonly profile retains business factories and scopes setup to th
  assert.equal((await tool.execute('test',{},new AbortController().signal)).details.error.code,'SETUP_PRIVATE_APPROVAL_ROUTE_REQUIRED');
 });
 
-async function connectionFixture() {
+async function connectionFixture(activation,permissions) {
+ const grid=activation?.startsWith('grid_')===true;
+ const activationTarget=grid?{kind:'spreadsheet',alias:'budget',view:'overview'}:{kind:'document',alias:'notes'};
  const directory=await realpath(await mkdtemp(join(tmpdir(),'ciel-sdk-source-check-')));
  const workspace=join(directory,'workspace'),keyFile=join(directory,'setup.key');
  await mkdir(workspace,{mode:0o700});
@@ -89,16 +91,23 @@ async function connectionFixture() {
    assert.equal(command.check_id,checkId);
    preview={resource_kind:'registry',action:'confirm_source_check',operation_id:command.operation_id,preview_digest:'c'.repeat(64),state:'previewed',expires_at:new Date(Date.now()+60000).toISOString(),before,after:{...before,owner_confirmation:'confirmed',confirmation_operation_id:command.operation_id}};
    data=preview;
+  }else if(command.action==='preview_activation'){
+   assert.deepEqual(command.resources,[activationTarget]);
+   const view={name:'overview',sheet_id:0,title:'Data',kind:activation==='grid_structured'?'structured_tasks':'grid',range:'A1:D20',headers:{},merges:[],formulas:{},...(activation==='grid_write'?{writable_range:'A2:A2'}:{}),...(activation==='grid_schema'?{write_schema:{fields:{}}}:{})};
+   const after=grid?{version:'v1',documents:[],spreadsheets:[{alias:'budget',id:'x'.repeat(44),readable:true,create_tabs:activation==='grid_tabs',views:[view]}]}:{version:'v1',spreadsheets:[],documents:[{alias:'notes',id:'synthetic-doc',readable:true,writable:activation==='legacy_writable'}]};
+   preview={resource_kind:'registry',action:'request_source_activation',operation_id:command.operation_id,preview_digest:'c'.repeat(64),state:'previewed',expires_at:new Date(Date.now()+60000).toISOString(),before:null,after};
+   if(activation!=='legacy_readonly')preview.saved_permissions=permissions===undefined?[{...activationTarget,view:activationTarget.view??null,permission:'read_write'}]:permissions;
+   data=preview;
   }else if(command.action==='status')data=preview;
   else if(command.action==='decide'){
    assert.equal(command.preview_digest,preview.preview_digest);started();await acknowledgement;
    data={...preview,state:command.decision==='approve'?'approved':'rejected'};
-  }else if(command.action==='apply')data={...preview,state:'applied',check_confirmed:true};
+  }else if(command.action==='apply')data={...preview,state:'applied',...(activation?{activation_requested:true}:{check_confirmed:true})};
   else throw Error('Unexpected synthetic command');
   const body=JSON.stringify({ok:true,data});
   return new Response(body,{headers:{'x-ciel-setup-proof':proof('ciel.setup.response.v1\0',frame.nonce,'\0','200','\0',body)}});
  };
- return {checkId,events,hooks,context,signal:abort.signal,approve,decisionStarted,stop(){stop=true;},run(name,input){return tools.get(name).execute('synthetic',input,abort.signal);},async close(){globalThis.fetch=originalFetch;await rm(directory,{recursive:true,force:true});}};
+ return {checkId,activationTarget,events,hooks,context,signal:abort.signal,approve,decisionStarted,stop(){stop=true;},run(name,input){return tools.get(name).execute('synthetic',input,abort.signal);},async close(){globalThis.fetch=originalFetch;await rm(directory,{recursive:true,force:true});}};
 }
 
 test('built SDK connection check emits only budget-settled text and preserves silent stops',async()=>{
@@ -132,5 +141,69 @@ test('built SDK confirmation names the read receipt and waits for its exact appr
   assert.equal(f.events.includes('apply'),false);f.approve();await resolution;
   const applied=await applying;assert.equal(applied.details.data.check_confirmed,true);
   assert.deepEqual(f.events,['preview_confirmation','status','decide','apply']);
+ } finally {await f.close();}
+});
+
+for(const mode of ['readonly','grid_readonly'])test(`built SDK ${mode} activation explains read-only scope and preserves the approval ACK barrier`,async()=>{
+ const f=await connectionFixture(mode);
+ try {
+  const result=await f.run('ciel_setup_preview',{activate:[f.activationTarget]});
+  assert.equal(result.details.ok,true,JSON.stringify(result.details));
+  const params={operation_id:result.details.data.operation_id};
+  const hook=await f.hooks.beforeToolCall({toolName:'ciel_setup_apply',params},{...f.context,abortSignal:f.signal,requester:{senderId:'owner',senderIsOwner:true}});
+  assert(hook.requireApproval,JSON.stringify(hook));
+  assert.match(hook.requireApproval.description,/Read-only activation/);
+  assert.match(hook.requireApproval.description,/saved permissions unchanged/);
+  assert.match(hook.requireApproval.description,/writes inactive\/untested/);
+  assert.match(hook.requireApproval.description,mode==='readonly'?/Saved notes: Read and edit\./:/Saved budget\/overview: Read and edit\./);
+  assert(hook.requireApproval.description.includes(mode==='readonly'?'synthetic-doc':'x'.repeat(44)));
+  assert(hook.requireApproval.description.length<=512);
+  const resolution=hook.requireApproval.onResolution('allow-once');
+  const applying=f.run('ciel_setup_apply',params);
+  await f.decisionStarted;
+  assert.deepEqual(f.events,['preview_activation','status','decide']);
+  f.approve();await resolution;
+  assert.equal((await applying).details.data.activation_requested,true);
+  assert.deepEqual(f.events,['preview_activation','status','decide','apply']);
+ } finally {await f.close();}
+});
+
+for(const mode of ['legacy_writable','grid_tabs','grid_write','grid_schema','grid_structured'])test(`built SDK refuses ${mode} activation preview containing write grants`,async()=>{
+ const f=await connectionFixture(mode);
+ try {
+  const result=await f.run('ciel_setup_preview',{activate:[f.activationTarget]});
+  const hook=await f.hooks.beforeToolCall({toolName:'ciel_setup_apply',params:{operation_id:result.details.data.operation_id}},{...f.context,abortSignal:f.signal,requester:{senderId:'owner',senderIsOwner:true}});
+  assert.equal(hook.block,true);
+  assert.equal(hook.blockReason,'This activation preview includes write grants. Create a fresh read-only activation preview; saved permissions and historical approvals are unchanged.');
+  assert.deepEqual(f.events,['preview_activation','status']);
+ } finally {await f.close();}
+});
+
+for(const [name,permissions] of [
+ ['null',null],['empty',[]],['oversized',Array(1025).fill({})],
+ ['bad kind',[{kind:'other',alias:'notes',permission:'read_only'}]],
+ ['bad alias',[{kind:'document',alias:'?',permission:'read_only'}]],
+ ['bad permission',[{kind:'document',alias:'notes',permission:'editor'}]],
+ ['missing view',[{kind:'spreadsheet',alias:'budget',permission:'read_only'}]],
+ ['unexpected Doc view',[{kind:'document',alias:'notes',view:'other',permission:'read_only'}]],
+])test(`built SDK refuses ${name} saved permission metadata before approval`,async()=>{
+ const f=await connectionFixture('readonly',permissions);
+ try {
+  const result=await f.run('ciel_setup_preview',{activate:[f.activationTarget]});
+  const hook=await f.hooks.beforeToolCall({toolName:'ciel_setup_apply',params:{operation_id:result.details.data.operation_id}},{...f.context,abortSignal:f.signal,requester:{senderId:'owner',senderIsOwner:true}});
+  assert.equal(hook.block,true);
+  assert.deepEqual(f.events,['preview_activation','status']);
+ } finally {await f.close();}
+});
+
+for(const mode of ['legacy_readonly','saved_readonly'])test(`built SDK preserves ${mode} activation approvals`,async()=>{
+ const f=await connectionFixture(mode,[{kind:'document',alias:'notes',view:null,permission:'read_only'}]);
+ try {
+  const result=await f.run('ciel_setup_preview',{activate:[f.activationTarget]});
+  const hook=await f.hooks.beforeToolCall({toolName:'ciel_setup_apply',params:{operation_id:result.details.data.operation_id}},{...f.context,abortSignal:f.signal,requester:{senderId:'owner',senderIsOwner:true}});
+  assert(hook.requireApproval,JSON.stringify(hook));
+  if(mode==='saved_readonly')assert.match(hook.requireApproval.description,/Saved notes: Read only\./);
+  assert.match(hook.requireApproval.description,/saved permissions unchanged/);
+  assert.deepEqual(f.events,['preview_activation','status']);
  } finally {await f.close();}
 });

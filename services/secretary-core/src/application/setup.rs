@@ -417,6 +417,18 @@ impl RegistrySetup {
             self.active_registry.as_deref(),
             resources,
         )?;
+        let menu = super::setup_menu::menu(Some(saved), None, false);
+        let permissions: Vec<Value> = menu["resources"]
+            .as_array()
+            .ok_or_else(CoreError::invalid)?
+            .iter()
+            .filter(|row| resources.iter().any(|resource| match resource {
+                ActivationResource::Document { alias } => row["kind"] == "document" && row["alias"] == *alias,
+                ActivationResource::Spreadsheet { alias, view } => row["kind"] == "spreadsheet" && row["alias"] == *alias
+                    && view.as_ref().is_none_or(|view| row["view"] == *view),
+            }))
+            .map(|row| json!({"kind":row["kind"],"alias":row["alias"],"view":row["view"],"permission":row["permission"]}))
+            .collect();
         let preview = Preview {
             resource_kind: ResourceKind::Registry,
             operation_id: id.into(),
@@ -425,7 +437,7 @@ impl RegistrySetup {
             view: "activation".into(),
             action: "request_source_activation".into(),
             record_id: String::new(),
-            fields: json!({"selection":request,"agent_id":self.agent,"generation":self.generation}),
+            fields: json!({"selection":request,"agent_id":self.agent,"generation":self.generation,"saved_permissions":permissions}),
             before: serde_json::to_value(self.active_registry.as_deref())
                 .map_err(|_| CoreError::invalid())?,
             after: serde_json::to_value(candidate).map_err(|_| CoreError::invalid())?,
@@ -626,12 +638,18 @@ fn summary(registry: &Registry) -> Value {
 
 fn public(operation: &Operation) -> Value {
     let p = &operation.preview;
-    json!({"resource_kind":"registry","operation_id":p.operation_id,"state":operation.state.as_str(),
+    let mut result = json!({"resource_kind":"registry","operation_id":p.operation_id,"state":operation.state.as_str(),
         "action":p.action,"activation_requested":p.action=="request_source_activation"&&operation.state==OperationState::Applied,
         "check_confirmed":p.action=="confirm_source_check"&&operation.state==OperationState::Applied,
         "before":p.before,"after":p.after,"preview_digest":p.preview_digest,
         "expires_at":p.public(operation.state.as_str())["expires_at"],
-        "scope":{"agent_id":p.fields["agent_id"]},"requires_qualification":true,"business_tools_enabled":false})
+        "scope":{"agent_id":p.fields["agent_id"]},"requires_qualification":true,"business_tools_enabled":false});
+    // Historical intents have no permission snapshot. Preserve their public
+    // shape and digest rather than reconstructing old choices from current data.
+    if let Some(permissions) = p.fields.get("saved_permissions") {
+        result["saved_permissions"] = permissions.clone();
+    }
+    result
 }
 fn confirmation_outcome(effect: super::source_checks::ConfirmationEffect) -> Outcome {
     use super::source_checks::ConfirmationEffect;
