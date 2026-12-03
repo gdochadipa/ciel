@@ -59,6 +59,25 @@ impl JournalWriteTasks {
     /// Rejects read-only state, changed owner/deployment, foreign legacy records,
     /// duplicate attachment or storage failure.
     pub async fn open(journal: Journal, owner: &str, generation: &str) -> Result<Self, CoreError> {
+        Self::open_inner(journal, owner, generation, None).await
+    }
+    /// Protected composition alone may adopt the same readonly journal for writes.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    pub(crate) async fn open_managed(
+        journal: Journal,
+        owner: &str,
+        generation: &str,
+        agent: &str,
+        admission: &str,
+    ) -> Result<Self, CoreError> {
+        Self::open_inner(journal, owner, generation, Some((agent, admission))).await
+    }
+    async fn open_inner(
+        journal: Journal,
+        owner: &str,
+        generation: &str,
+        managed: Option<(&str, &str)>,
+    ) -> Result<Self, CoreError> {
         if owner.trim().is_empty()
             || owner.len() > 256
             || owner.chars().any(char::is_control)
@@ -73,7 +92,38 @@ impl JournalWriteTasks {
         let readonly: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='readonly_runtime_binding'")
             .fetch_one(&mut *tx).await.map_err(db)?;
         if readonly != 0 {
-            return Err(CoreError(ErrorKind::Forbidden, "readonly_profile"));
+            let Some((agent, admission)) = managed else {
+                return Err(CoreError(ErrorKind::Forbidden, "readonly_profile"));
+            };
+            if !(admission.len() == 64
+                && admission
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+            {
+                return Err(denied("write_admission_binding"));
+            }
+            let row: Option<(String, String, String)> = sqlx::query_as(
+                "SELECT owner,agent,generation FROM setup_source_binding WHERE singleton=1",
+            )
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(db)?;
+            if row != Some((owner.into(), agent.into(), generation.into())) {
+                return Err(denied("write_admission_binding"));
+            }
+            sqlx::query("CREATE TABLE IF NOT EXISTS workspace_write_binding(singleton INTEGER PRIMARY KEY CHECK(singleton=1),owner TEXT NOT NULL,agent TEXT NOT NULL,generation TEXT NOT NULL,admission TEXT NOT NULL)").execute(&mut *tx).await.map_err(db)?;
+            let previous: Option<(String, String, String)> = sqlx::query_as(
+                "SELECT owner,agent,generation FROM workspace_write_binding WHERE singleton=1",
+            )
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(db)?;
+            if previous.is_some_and(|p| p != (owner.into(), agent.into(), generation.into())) {
+                return Err(denied("write_admission_binding"));
+            }
+            sqlx::query("INSERT INTO workspace_write_binding VALUES(1,?,?,?,?) ON CONFLICT(singleton) DO UPDATE SET admission=excluded.admission").bind(owner).bind(agent).bind(generation).bind(admission).execute(&mut *tx).await.map_err(db)?;
+        } else if managed.is_some() {
+            return Err(denied("write_admission_binding"));
         }
         sqlx::query("CREATE TABLE IF NOT EXISTS write_task_binding(singleton INTEGER PRIMARY KEY CHECK(singleton=1),owner TEXT NOT NULL,generation TEXT NOT NULL,schema_version INTEGER NOT NULL CHECK(schema_version=1))")
             .execute(&mut *tx).await.map_err(db)?;

@@ -36,8 +36,22 @@ pub enum WriteOutcome {
     Uncertain,
 }
 
+/// Final effect check after OAuth preparation, immediately before provider dispatch.
+/// This port supplies no authority by itself; production composition pins its guard.
+pub trait WriteEffectFence: Send + Sync {
+    /// Validate the exact applying intent and current permission/task authority.
+    /// # Errors
+    /// Refusal guarantees this adapter has not sent the mutation.
+    fn permit<'a>(&'a self, preview: &'a Preview) -> PortFuture<'a, Result<(), CoreError>>;
+}
+
 /// Source access: implementations own protocol, authentication and bounded IO.
 pub trait WorkspacePort: Send + Sync {
+    /// Consume optional bounded HTTP status metadata; never evidence of source success.
+    fn take_write_status(&self, _operation: &str) -> Option<u16> {
+        None
+    }
+
     fn write_grid<'a>(
         &'a self,
         _s: &'a Spreadsheet,

@@ -30,6 +30,47 @@ impl Journal {
         operation_id: &str,
         registry: &Registry,
     ) -> Result<Self, CoreError> {
+        Self::open_source_from_setup(
+            directory,
+            owner,
+            generation,
+            agent,
+            operation_id,
+            registry,
+            false,
+        )
+        .await
+    }
+    /// A separate protected entry is required to retain previously admitted write metadata.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    pub(crate) async fn open_workspace_from_setup(
+        directory: &Path,
+        owner: &str,
+        generation: &str,
+        agent: &str,
+        operation_id: &str,
+        registry: &Registry,
+    ) -> Result<Self, CoreError> {
+        Self::open_source_from_setup(
+            directory,
+            owner,
+            generation,
+            agent,
+            operation_id,
+            registry,
+            true,
+        )
+        .await
+    }
+    async fn open_source_from_setup(
+        directory: &Path,
+        owner: &str,
+        generation: &str,
+        agent: &str,
+        operation_id: &str,
+        registry: &Registry,
+        workspace: bool,
+    ) -> Result<Self, CoreError> {
         if [owner, agent]
             .iter()
             .any(|v| v.is_empty() || v.len() > 256 || v.chars().any(char::is_control))
@@ -53,7 +94,10 @@ impl Journal {
                 .map_err(|_| storage())?;
         if !tables.iter().any(|name| name == "setup_binding")
             || !tables.iter().any(|name| name == "operation_evidence")
-            || tables.iter().any(|name| name == "write_task_binding")
+            || (!workspace
+                && tables
+                    .iter()
+                    .any(|name| name == "write_task_binding" || name == "source_write_probes"))
         {
             return Err(conflict());
         }
@@ -67,8 +111,25 @@ impl Journal {
             return Err(conflict());
         }
         let adopted = tables.iter().any(|name| name == "setup_source_binding");
-        let invalid: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM operations o LEFT JOIN operation_evidence e USING(operation_id) WHERE e.preview IS NULL OR json_extract(e.preview,'$.resource_kind') IS NOT 'registry' OR json_extract(e.preview,'$.actor') IS NOT ? OR json_extract(e.preview,'$.fields.agent_id') IS NOT ? OR (?=0 AND o.state IN ('applying','uncertain','reconciliation'))")
-            .bind(owner).bind(agent).bind(i64::from(adopted)).fetch_one(&mut *tx).await.map_err(|_| storage())?;
+        let invalid: i64 = if workspace
+            && adopted
+            && tables.iter().any(|n| n == "workspace_write_binding")
+        {
+            let prior: Option<(String, String, String)> = sqlx::query_as(
+                "SELECT owner,agent,generation FROM workspace_write_binding WHERE singleton=1",
+            )
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|_| storage())?;
+            if prior != Some((owner.into(), agent.into(), generation.into())) {
+                return Err(conflict());
+            }
+            sqlx::query_scalar("SELECT COUNT(*) FROM operations o LEFT JOIN operation_evidence e USING(operation_id) WHERE json_extract(o.identity,'$.actor') IS NOT ? OR (json_extract(o.identity,'$.resource_kind')='registry' AND (e.preview IS NULL OR json_extract(e.preview,'$.fields.agent_id') IS NOT ?)) OR (json_extract(o.identity,'$.resource_kind')<>'registry' AND NOT EXISTS(SELECT 1 FROM source_write_probes p WHERE p.operation_id=o.operation_id) AND NOT EXISTS(SELECT 1 FROM write_task_operations t WHERE t.operation_id=o.operation_id))")
+                .bind(owner).bind(agent).fetch_one(&mut *tx).await.map_err(|_|storage())?
+        } else {
+            sqlx::query_scalar("SELECT COUNT(*) FROM operations o LEFT JOIN operation_evidence e USING(operation_id) WHERE e.preview IS NULL OR json_extract(e.preview,'$.resource_kind') IS NOT 'registry' OR json_extract(e.preview,'$.actor') IS NOT ? OR json_extract(e.preview,'$.fields.agent_id') IS NOT ? OR (?=0 AND o.state IN ('applying','uncertain','reconciliation'))")
+                .bind(owner).bind(agent).bind(i64::from(adopted)).fetch_one(&mut *tx).await.map_err(|_| storage())?
+        };
         if invalid != 0 {
             return Err(conflict());
         }

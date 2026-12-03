@@ -105,3 +105,42 @@ fn payments_require_explicit_positive_currency_date_and_a_registered_cost_group(
     c.fields["cost_group"] = json!("invented-group");
     assert!(prepare(&c, "owner", s, v, &book, &registry.version).is_err());
 }
+
+#[tokio::test]
+async fn adapter_checks_the_effect_fence_after_authentication_and_denies_before_send() {
+    use secretary_core::application::ports::{
+        PortFuture, WorkspacePort, WriteEffectFence, WriteOutcome,
+    };
+    use secretary_core::domain::operation::Preview;
+    struct Deny(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+    impl WriteEffectFence for Deny {
+        fn permit<'a>(
+            &'a self,
+            _: &'a Preview,
+        ) -> PortFuture<'a, Result<(), secretary_core::CoreError>> {
+            Box::pin(async move {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Err(secretary_core::CoreError(
+                    secretary_core::domain::error::ErrorKind::Forbidden,
+                    "source_permission_revoked",
+                ))
+            })
+        }
+    }
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let client = secretary_core::GoogleClient::static_token("http://127.0.0.1:9", "synthetic")
+        .unwrap()
+        .with_write_fence(std::sync::Arc::new(Deny(calls.clone())))
+        .unwrap();
+    let (registry, book) = fixture();
+    let s = &registry.spreadsheets[0];
+    let mut p = prepare(&change(), "owner", s, &s.views[5], &book, &registry.version).unwrap();
+    p.resource_kind = secretary_core::domain::operation::ResourceKind::SheetsGrid;
+    p.record_id = format!("{}:{}", s.id, s.views[5].sheet_id);
+    p.action = "update".into();
+    p.fields = json!({"range":"A2:A2","values":[["literal"]]});
+    p.before = json!([[null]]);
+    p.after = json!([[{"stringValue":"literal"}]]);
+    assert_eq!(client.write_grid(s, &p).await, WriteOutcome::Rejected);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+}

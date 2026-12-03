@@ -58,8 +58,9 @@ Then use the same native `ciel_setup_apply` approval workflow. An applied
 or a runtime started. Protected qualification/review/start must consume the exact
 request. Activation offers reads only while preserving saved Read and edit
 permissions; writes remain inactive and untested. Explain both saved permission
-and proposed read access before approval. A request specifically to activate
-editing must be reported as unavailable; offer read activation separately.
+and proposed read access before approval. On a readonly runtime, a request specifically to activate editing remains unavailable;
+offer read activation separately. For operator-provisioned workspace writing, follow
+the protected editing flow below.
 On `SETUP_ACTIVATION_UNSUPPORTED_VIEW` (Core: `setup_activation_unsupported_view`), inspect the menu's
 `read_activation_supported:false` rows, name the unsupported areas and help select
 supported views explicitly. The whole rejected request has no activation effect;
@@ -250,3 +251,37 @@ observation, not a model-facing reconcile/approval endpoint.
 Finish with the source coverage or actual operation state, relevant citations/
 operation IDs, and any unresolved blocker. Never describe installed metadata,
 local verification or this skill's availability as live host qualification.
+
+## Protected editing setup
+
+Use this branch when setup status reports `source_workspace` and the user wants
+editing activation, a disposable test, or help with a write result. Readonly/setup-
+only runtimes cannot run these tests; explain the missing operator prerequisite.
+
+1. Inspect the permission menu. Reuse saved grants. Explain which file, tab/area
+   and action will become editable. Initial support is literal grid updates and
+   simple Docs replacement; append, formulas, new tabs and structured actions
+   remain unavailable through this profile.
+2. Prepare `activate_write` with document alias/tab_id or spreadsheet alias/view.
+   Obtain its native approval through `ciel_setup_apply`. Explain that activation
+   remains conditional on an observed successful test and owner confirmation.
+3. Help choose a disposable unique Docs marker or an empty cell inside the saved
+   Sheets write area. Ask only if the location/change remains ambiguous.
+   Prepare `test_write:{activation_id,change}`. Docs change fields are
+   `{kind:"document",document,tab_id,find,replacement}`; Sheets fields are
+   `{kind:"grid",spreadsheet,view,range,value}`. Explain the exact before/after,
+   then use native apply approval. Operation IDs are supplied by native code.
+4. Inspect the actual state. For uncertain/interrupted results use status with
+   the same operation_id; observe without resend or replacement intent. Explain
+   the sanitized provider outcome and next step. An applied result means reread
+   matched the intended effect; it does not yet mean editing is active.
+5. Prepare `confirm_write:probe_id` only after observed success. Explain that its
+   approval confirms the test AND activates the previously agreed editing scope.
+   Reuse unchanged active confirmation. Report Docs status per tab, rather than
+   claiming one tested tab qualifies every tab or a different action family.
+6. Leave the test marker and offer optional cleanup with a separate exact preview
+   and approval. Use existing bounded native tasks for ordinary edits after
+   activation. On revocation/rebinding, inspect status and guide a fresh approved
+   test/activation plan; older permissions cannot revive old consent.
+
+Operator prerequisites and host limitations: [workspace write admission](../../contracts/workspace-write-admission.md).

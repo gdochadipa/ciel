@@ -1,6 +1,8 @@
 //! Protected bootstrap, qualification and admitted runtime composition.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod admission;
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+mod write_admission;
 use super::{config, service_check::ReadOnlySnapshot};
 use crate::domain::read_budget::ReadBudgetPolicy;
 use crate::domain::registry::Registry;
@@ -331,6 +333,57 @@ pub fn start(args: &[std::ffi::OsString]) -> i32 {
     }
 }
 
+/// Start the distinct workspace profile with an additional protected write policy.
+/// Readonly qualification remains a prerequisite for reads, never write evidence.
+/// # Examples
+/// ```
+/// assert_eq!(secretary_core::infrastructure::service_runtime::start_workspace(&[]),2);
+/// ```
+pub fn start_workspace(args: &[std::ffi::OsString]) -> i32 {
+    if args.len() != 12
+        || args[0] != "service"
+        || args[1] != "start-workspace"
+        || args[2] != "--manifest"
+        || args[4] != "--gateway-plan"
+        || args[6] != "--plugin-dir"
+        || args[8] != "--promotion"
+        || args[10] != "--write-policy"
+    {
+        return 2;
+    }
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        let result = (|| {
+            let plugin = Path::new(&args[7]);
+            let snapshot = admission::load_snapshot(Path::new(&args[3]), plugin)?;
+            let mut prepared =
+                admission::authorize(snapshot, Path::new(&args[5]), plugin, Path::new(&args[9]))?;
+            let policy = write_admission::load(&mut prepared, plugin, Path::new(&args[11]))?;
+            let readonly = std::sync::Arc::new(prepared.into_runtime()?);
+            let authority = std::sync::Arc::new(write_admission::ManagedWriteAuthority {
+                readonly: readonly.clone(),
+                policy,
+            });
+            let runtime = new_runtime()?;
+            runtime.block_on(async {
+                crate::application::ports::RuntimeAuthority::check(authority.as_ref())?;
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:8787")
+                    .await
+                    .map_err(|_| "runtime_listener_failed")?;
+                let app = compose_inner(readonly, Some(authority)).await?;
+                axum::serve(listener, app)
+                    .await
+                    .map_err(|_| "runtime_serve_failed")
+            })
+        })();
+        i32::from(result.is_err())
+    }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    {
+        1
+    }
+}
+
 /// Verify release compatibility in the actual protected Core process.
 ///
 /// This command checks the selected release and installed plugin before secret
@@ -470,19 +523,39 @@ fn google_client(input: &RuntimeInputs<'_>) -> Result<super::google::GoogleClien
 async fn compose(
     authority: std::sync::Arc<ReadOnlyRuntimeAuthority>,
 ) -> Result<axum::Router, &'static str> {
+    compose_inner(authority, None).await
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+async fn compose_inner(
+    authority: std::sync::Arc<ReadOnlyRuntimeAuthority>,
+    write: Option<std::sync::Arc<write_admission::ManagedWriteAuthority>>,
+) -> Result<axum::Router, &'static str> {
     use super::journal::{read_budget::JournalReadTasks, Journal};
     let input = authority.inputs()?;
     let journal = match input.setup_transition {
         Some(transition) => {
-            Journal::open_read_only_from_setup(
-                input.state_directory,
-                input.owner,
-                input.deployment_generation,
-                &transition.agent,
-                &transition.operation_id,
-                input.registry,
-            )
-            .await
+            if write.is_some() {
+                Journal::open_workspace_from_setup(
+                    input.state_directory,
+                    input.owner,
+                    input.deployment_generation,
+                    &transition.agent,
+                    &transition.operation_id,
+                    input.registry,
+                )
+                .await
+            } else {
+                Journal::open_read_only_from_setup(
+                    input.state_directory,
+                    input.owner,
+                    input.deployment_generation,
+                    &transition.agent,
+                    &transition.operation_id,
+                    input.registry,
+                )
+                .await
+            }
         }
         None => {
             Journal::open_read_only_bound(
@@ -507,6 +580,40 @@ async fn compose(
         );
     authority.check_runtime()?;
     let mut google = google_client(&input)?;
+    let write_ledger = if let Some(write) = &write {
+        let transition = input
+            .setup_transition
+            .ok_or("write_admission_setup_required")?;
+        Some(
+            super::journal::write_tasks::JournalWriteTasks::open_managed(
+                journal.clone(),
+                input.owner,
+                input.deployment_generation,
+                &transition.agent,
+                &write.policy.digest,
+            )
+            .await
+            .map_err(|e| e.1)?,
+        )
+    } else {
+        None
+    };
+    let mut write_client = if write.is_some() {
+        let (sheets, docs) = readable_sources(input.registry);
+        Some(
+            super::google::GoogleClient::workspace_key(
+                input.google_principal.into(),
+                input.google_key.clone(),
+                sheets,
+                docs,
+            )
+            .map_err(|_| "runtime_client_failed")?,
+        )
+    } else {
+        None
+    };
+    let write_coordinator =
+        write_ledger.map(|ledger| crate::writes::Writes::with_task_ledger(ledger, true));
     let management = match (input.setup_transition, input.setup_key) {
         (Some(transition), Some(key)) => {
             use super::{setup_protocol::SetupProtocol, setup_registry::SetupRegistry};
@@ -546,16 +653,50 @@ async fn compose(
                 transition.agent.clone(),
             )
             .map_err(|e| e.1)?;
-            let setup = RegistrySetup::new(
+            let mut setup = RegistrySetup::new(
                 input.owner.to_owned(),
                 transition.agent.clone(),
                 generation,
                 std::sync::Arc::new(journal.clone()),
-                target,
+                target.clone(),
             )
             .map_err(|e| e.1)?
             .with_read_checks(checks)
             .map_err(|e| e.1)?;
+            if let (Some(write), Some(client)) = (&write, &write_client) {
+                let scope = crate::domain::source_checks::ReadCheckScope::new(
+                    input.owner.into(),
+                    transition.agent.clone(),
+                    input.deployment_generation.into(),
+                    input.google_principal.into(),
+                )
+                .map_err(|e| e.1)?;
+                let store = super::journal::source_writes::JournalWriteChecks::open(
+                    journal.clone(),
+                    &scope,
+                )
+                .await
+                .map_err(|e| e.1)?;
+                let mut checks = crate::application::source_writes::SourceWrites::new(
+                    scope,
+                    write.policy.registry.clone(),
+                    std::sync::Arc::new(client.clone()),
+                    std::sync::Arc::new(store),
+                    target.clone(),
+                    write.clone(),
+                )
+                .map_err(|e| e.1)?;
+                let fenced = client
+                    .clone()
+                    .with_write_fence(checks.effect_fence())
+                    .map_err(|_| "write_admission_client")?;
+                checks = checks.with_effect_source(std::sync::Arc::new(fenced.clone()));
+                write_client = Some(fenced);
+                if let Some(writes) = &write_coordinator {
+                    checks.writer = writes.writer.clone();
+                }
+                setup = setup.with_write_checks(checks).map_err(|e| e.1)?;
+            }
             Some((setup, protocol))
         }
         (_, None) => None,
@@ -580,14 +721,25 @@ async fn compose(
         .with_runtime_authority(authority.clone())
         .map_err(|_| "runtime_state_failed")?;
     let protocol = if let Some((setup, protocol)) = management {
-        state.bus = state
-            .bus
-            .with_setup_management(setup)
-            .map_err(|_| "setup_policy_invalid")?;
+        state.bus = if let (Some(write), Some(client)) = (&write, &write_client) {
+            state.bus.with_managed_write_runtime(
+                write.policy.registry.clone(),
+                std::sync::Arc::new(client.clone()),
+                setup,
+            )
+        } else {
+            state.bus.with_setup_management(setup)
+        }
+        .map_err(|_| "setup_policy_invalid")?;
         Some(protocol)
     } else {
         None
     };
+    if let Some(writes) = write_coordinator {
+        state = state
+            .with_writes(writes, input.operator_token.into())
+            .map_err(|_| "runtime_state_failed")?;
+    }
     authority.check_runtime()?;
     let bus = state.bus.clone();
     let app = crate::router(state);

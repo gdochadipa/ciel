@@ -1,4 +1,5 @@
 // The pinned Gateway limits approval descriptions to 512 characters. Never truncate.
+import {writeApprovalDescription} from './setup-write.js';
 import {setupRecord,SETUP_UUID} from './setup-client.js';
 function fail():never {throw new Error('SETUP_INVALID_RESPONSE');}
 function object(value:unknown):Record<string,unknown> {if(!setupRecord(value))fail();return value;}
@@ -77,6 +78,7 @@ function activationPurpose(preview:Record<string,unknown>):string {
 /** Full changed resource fields; unchanged registrations never consume prompt space. */
 export function setupApprovalDescription(preview:Record<string,unknown>):string {
  if(typeof preview.preview_digest!=='string'||!/^[a-f0-9]{64}$/u.test(preview.preview_digest))fail();
+ const write=writeApprovalDescription(preview);if(write!==undefined)return write;
  if(preview.action==='confirm_source_check'){
   const description=confirmationDescription(preview);
   if(description.length>512)throw new Error('SETUP_APPROVAL_PREVIEW_TOO_LARGE');

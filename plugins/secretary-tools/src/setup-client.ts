@@ -8,6 +8,9 @@ import {bindNativeInvocation} from './native-authority.js';
 
 export type SetupOptions={owner:string;agent:string;keyFile:string;coreUrl?:string};
 export type SetupCommand=
+ | {action:'preview_write_activation';operation_id:string;resource:SetupActivationResource;tab_id?:string}
+ | {action:'preview_write_confirmation';operation_id:string;probe_id:string}
+ | {action:'preview_write_probe';operation_id:string;activation_id:string;change:Record<string,unknown>}
  | {action:'check_access';resource:SetupActivationResource}
  | {action:'preview_confirmation';operation_id:string;check_id:string}
  | {action:'menu';cursor?:string}

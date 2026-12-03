@@ -4,6 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {ApprovalAcknowledgements,type ApprovalDecision} from './approval-ack.js';
 import {createSetupClient,setupRecord,SETUP_UUID,type SetupClient,type SetupActivationResource} from './setup-client.js';
 import {prepareSetupTargets,type SetupTargetsResult} from './setup-targets.js';
+import {prepareWriteSetup,writeSetupProperties,setupPreviewChoices} from './setup-write.js';
 import {setupApprovalDescription} from './setup-preview.js';
 
 export const setupToolNames=['ciel_setup_status','ciel_setup_preview','ciel_setup_apply'] as const;
@@ -26,13 +27,13 @@ const activation={oneOf:[
 ]};
 export const setupToolSchemas:Record<SetupToolName,Record<string,unknown>>={
  ciel_setup_status:{type:'object',properties:{operation_id:operation,cursor:{type:'string',minLength:1,maxLength:100},check:activation},not:{anyOf:[{required:['operation_id','cursor']},{required:['operation_id','check']},{required:['cursor','check']}]},additionalProperties:false},
- ciel_setup_preview:{type:'object',properties:{resources:{type:'array',minItems:1,maxItems:8,items:resource},remove:{type:'array',minItems:1,maxItems:8,items:removal},activate:{type:'array',minItems:1,maxItems:8,items:activation},confirm_check:operation},oneOf:[{anyOf:[{required:['resources']},{required:['remove']}],not:{anyOf:[{required:['activate']},{required:['confirm_check']}]}},{required:['activate'],not:{anyOf:[{required:['resources']},{required:['remove']},{required:['confirm_check']}]}},{required:['confirm_check'],not:{anyOf:[{required:['resources']},{required:['remove']},{required:['activate']}]}}],additionalProperties:false},
+ ciel_setup_preview:{type:'object',properties:{resources:{type:'array',minItems:1,maxItems:8,items:resource},remove:{type:'array',minItems:1,maxItems:8,items:removal},activate:{type:'array',minItems:1,maxItems:8,items:activation},confirm_check:operation,...writeSetupProperties},oneOf:setupPreviewChoices(),additionalProperties:false},
  ciel_setup_apply:{type:'object',required:['operation_id'],properties:{operation_id:operation},additionalProperties:false},
 };
 export const setupToolDescriptions:Record<SetupToolName,string>={
  ciel_setup_status:'Open the Resource & permissions menu: inspect saved Docs/Sheets permissions, test/activation status, next steps, or a previous registry operation_id. Reuse saved permissions; do not ask again unless changing their scope. Reconcile uncertain publication by inspection, never by resend. In admitted management, pass check with one saved alias/view for a budgeted read test. Setup-only cannot check Google.',
- ciel_setup_preview:'Prepare up to eight explicit Sheets/Docs registrations, permission changes or removals. Explain read_only as Read only and read_write as Read and edit. Reuse saved choices on unchanged targets. Sheets gid=0 is valid; explain the registered tab/area in ordinary language; ask only unresolved information. Write defaults to the registered range; create_tabs is separate. Alternatively pass activate with saved aliases/views for read-only activation under a distinct owner decision; saved RW grants stay unchanged and writes inactive/untested. Editing activation is unavailable; offer reads separately. Unsupported views reject the whole request; inspect read_activation_supported in the menu. Do not mix activation with registration edits. Returns immutable before/after and digest. Pass confirm_check with a successful Core test receipt to prepare the separate owner acknowledgement; reuse saved confirmation on unchanged scope. Does not call Google or start a runtime.',
- ciel_setup_apply:'Apply one exact registration, activation request or read-test acknowledgement after native owner allow-once approval. Changed registry conflicts. On unknown/uncertain outcome use ciel_setup_status with the same operation_id; never create a replacement to retry. Applied activation_requested records consent only: provider tests, protected review/start and successful-test acknowledgement remain separate. Does not enable Google writes, reminders, memory or qualification.',
+ ciel_setup_preview:'Prepare bounded registrations, permission changes or removals; reuse saved choices and ask only about ambiguity or expanded scope. Pass activate for separately approved read-only activation, preserving saved RW grants. On an independently admitted workspace runtime, activate_write requests conditional editing consent, test_write proposes one exact disposable cell/text edit, and confirm_write acknowledges observed success and activates that earlier scope. Test preview reads bounded source but never writes. Only literal grid updates and simple Docs replacement are supported; append, formulas, new tabs and structured actions remain unavailable through this profile. Pass confirm_check for a successful read-test acknowledgement. Do not mix preview purposes.',
+ ciel_setup_apply:'Apply one exact registration, read activation request, conditional editing consent, disposable test or test acknowledgement after native owner allow-once and Core approval ACK. A disposable test may write once on an independently admitted workspace runtime. A successful-write acknowledgement completes only its earlier conditional editing scope. For uncertain outcomes inspect the same operation_id with status; never resend or replace an unresolved intent. Reminder, memory and native transport qualification remain separate.',
 };
 function fail(code:string):never {throw new Error(code);}
 function object(value:unknown):Record<string,unknown> {if(!setupRecord(value))fail('SETUP_INVALID_INPUT');return value;}
@@ -68,10 +69,10 @@ function checkTarget(value:unknown):SetupActivationResource {
 /** Validate configuration before reading a key or dispatching a setup command. */
 export function setupToolClient(api:OpenClawPluginApi,context:OpenClawPluginToolContext,signal:AbortSignal|undefined):SetupClient {
  const c=api.pluginConfig??{};
- const setupOnly=c.setupOnly===true,management=c.setupManagementEnabled===true;
+ const setupOnly=c.setupOnly===true,management=c.setupManagementEnabled===true,workspace=c.workspaceWriteRuntime===true;
  if(!setupOnly&&!management)fail('SETUP_DISABLED');
- if((setupOnly&&management)||(management&&c.readOnlyRuntime!==true)||(setupOnly&&c.readOnlyRuntime!==undefined&&c.readOnlyRuntime!==false))fail('SETUP_INCOMPATIBLE_PROFILE');
- if([c.taskToolsEnabled,c.taskTransportQualified,c.approvalTransportQualified,c.schedulerQualified,c.summaryMemoryEnabled].some(flag=>flag!==undefined&&flag!==false))fail('SETUP_INCOMPATIBLE_PROFILE');
+ if((setupOnly&&management)||(management&&((c.readOnlyRuntime===true)===workspace))||(setupOnly&&(workspace||(c.readOnlyRuntime!==undefined&&c.readOnlyRuntime!==false))))fail('SETUP_INCOMPATIBLE_PROFILE');
+ if([...(workspace?[]:[c.taskToolsEnabled,c.taskTransportQualified]),c.approvalTransportQualified,c.schedulerQualified,c.summaryMemoryEnabled].some(flag=>flag!==undefined&&flag!==false))fail('SETUP_INCOMPATIBLE_PROFILE');
  if(typeof c.owner!=='string'||typeof c.setupAgentId!=='string'||typeof c.setupKeyFile!=='string')fail('SETUP_CONFIGURATION_REQUIRED');
  const owner=c.owner,agent=c.setupAgentId,keyFile=c.setupKeyFile,coreUrl=c.coreUrl,channel=c.setupChannel??'whatsapp';
  if(typeof channel!=='string'||!/^[a-z][a-z0-9_-]{0,63}$/u.test(channel))fail('SETUP_PRIVATE_APPROVAL_ROUTE_REQUIRED');
@@ -82,13 +83,13 @@ export function setupToolClient(api:OpenClawPluginApi,context:OpenClawPluginTool
   const root=object(context.getRuntimeConfig()),plugins=object(root.plugins),entry=object(object(plugins.entries)['secretary-tools']),live=object(entry.config);
   if(plugins.enabled===false||(Array.isArray(plugins.deny)&&plugins.deny.includes('secretary-tools'))||(Array.isArray(plugins.allow)&&!plugins.allow.includes('secretary-tools')))fail('SETUP_CONFIGURATION_CHANGED');
   if(entry.enabled!==true||(live.setupOnly===true)!==setupOnly||(live.setupManagementEnabled===true)!==management||live.owner!==owner||live.setupAgentId!==agent||live.setupKeyFile!==keyFile||(live.coreUrl??'http://127.0.0.1:8787')!==(coreUrl??'http://127.0.0.1:8787')||(live.setupChannel??'whatsapp')!==channel)fail('SETUP_CONFIGURATION_CHANGED');
-  if((management&&live.readOnlyRuntime!==true)||(setupOnly&&live.readOnlyRuntime!==undefined&&live.readOnlyRuntime!==false)||['taskToolsEnabled','taskTransportQualified','approvalTransportQualified','schedulerQualified','summaryMemoryEnabled'].some(key=>live[key]!==undefined&&live[key]!==false))fail('SETUP_INCOMPATIBLE_PROFILE');
+  if((live.workspaceWriteRuntime===true)!==workspace||(management&&((live.readOnlyRuntime===true)===workspace))||(setupOnly&&live.readOnlyRuntime!==undefined&&live.readOnlyRuntime!==false)||[...(workspace?[]:['taskToolsEnabled','taskTransportQualified']),'approvalTransportQualified','schedulerQualified','summaryMemoryEnabled'].some(key=>live[key]!==undefined&&live[key]!==false))fail('SETUP_INCOMPATIBLE_PROFILE');
   const route=object(object(root.approvals).plugin);
   if(route.enabled!==true||route.mode!=='targets'||!Array.isArray(route.agentFilter)||route.agentFilter.length!==1||route.agentFilter[0]!==agent||!Array.isArray(route.targets)||route.targets.length!==1)fail('SETUP_PRIVATE_APPROVAL_ROUTE_REQUIRED');
   const target=object(route.targets[0]);
   if(target.channel!==channel||target.to!==owner||target.threadId!==undefined)fail('SETUP_PRIVATE_APPROVAL_ROUTE_REQUIRED');
  };
- check();return {check,async request(command){check();const result=await client.request(command);check();return result;}};
+ check();return {check,async request(command){check();if(command.action.startsWith('preview_write_')&&!workspace)fail('SETUP_WRITE_RUNTIME_REQUIRED');const result=await client.request(command);check();return result;}};
 }
 type Pending={id:string;check:()=>void;phase:'preparing'|'approval'|'applied'|'consuming'};
 export type SetupApproval={title:string;description:string;severity:'warning';allowedDecisions:Array<'allow-once'|'deny'>;timeoutMs:number;onResolution:(decision:ApprovalDecision)=>Promise<void>};
@@ -105,8 +106,9 @@ export class SetupApprovals {
   const entry:Pending={id,check:client.check,phase:'preparing'};this.pending.set(key,entry);
   try {
    const p=await client.request({action:'status',operation_id:id});client.check();
-   if(p.operation_id===id&&p.resource_kind==='registry'&&p.state==='applied'){entry.phase='applied';return undefined;}
-   if(p.operation_id!==id||p.resource_kind!=='registry'||!['previewed','approved'].includes(String(p.state))||typeof p.preview_digest!=='string'||!/^[a-f0-9]{64}$/u.test(p.preview_digest)||typeof p.expires_at!=='string')fail('SETUP_PREVIEW_REQUIRED');
+   const supported=p.resource_kind==='registry'||(p.write_probe!==undefined&&['google_docs','sheets_grid'].includes(String(p.resource_kind)));
+   if(p.operation_id===id&&supported&&p.state==='applied'){entry.phase='applied';return undefined;}
+   if(p.operation_id!==id||!supported||!['previewed','approved'].includes(String(p.state))||typeof p.preview_digest!=='string'||!/^[a-f0-9]{64}$/u.test(p.preview_digest)||typeof p.expires_at!=='string')fail('SETUP_PREVIEW_REQUIRED');
    const snapshot=JSON.stringify(p),digest=p.preview_digest,expiry=Date.parse(p.expires_at);
    if(Buffer.byteLength(snapshot)>32*1024||!Number.isFinite(expiry)||expiry<=Date.now())fail('SETUP_PREVIEW_REQUIRED');
    const description=setupApprovalDescription(p);
@@ -115,7 +117,7 @@ export class SetupApprovals {
     if(result.operation_id!==id||result.preview_digest!==digest||result.state!==(decision==='allow-once'?'approved':'rejected'))fail('SETUP_APPROVAL_REJECTED');
    });
    entry.phase='approval';
-   const title=p.action==='confirm_source_check'?'Confirm Ciel read-test result':p.action==='request_source_activation'?'Authorize Ciel read activation':'Approve Ciel resource registration';
+   const title=p.action==='request_write_activation'?'Authorize conditional Ciel editing':p.action==='confirm_write_check'?'Confirm write test and activate editing':p.write_probe!==undefined?'Approve disposable Ciel write test':p.action==='confirm_source_check'?'Confirm Ciel read-test result':p.action==='request_source_activation'?'Authorize Ciel read activation':'Approve Ciel resource registration';
    return {title,description,severity:'warning',allowedDecisions:['allow-once','deny'],timeoutMs:60000,onResolution:acknowledgement.onResolution};
   }catch(error:unknown){if(this.pending.get(key)===entry)this.pending.delete(key);throw error;}
  }
@@ -145,7 +147,8 @@ export async function executeSetupTool(tool:SetupToolName,input:unknown,context:
   }
   case 'ciel_setup_apply':return approvals.apply(input,context,client);
   case 'ciel_setup_preview':{
-   keys(args,['resources','remove','activate','confirm_check']);
+   keys(args,['resources','remove','activate','confirm_check','activate_write','test_write','confirm_write']);
+   const write=prepareWriteSetup(args);if(write!==undefined)return client.request(write);
    if(args.confirm_check!==undefined){
     if(args.resources!==undefined||args.remove!==undefined||args.activate!==undefined)fail('SETUP_INVALID_INPUT');
     return client.request({action:'preview_confirmation',operation_id:randomUUID(),check_id:operationId(args.confirm_check)});

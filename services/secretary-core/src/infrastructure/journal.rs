@@ -19,6 +19,7 @@ pub mod read_budget;
 mod setup;
 mod setup_source;
 pub mod source_checks;
+pub mod source_writes;
 pub mod write_tasks;
 struct JournalLock {
     file: std::fs::File,

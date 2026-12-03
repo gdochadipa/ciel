@@ -21,6 +21,8 @@ pub struct GoogleClient {
     docs_base: Arc<str>,
     auth: Arc<Auth>,
     read_only: bool,
+    write_statuses: Arc<std::sync::Mutex<std::collections::BTreeMap<String, u16>>>,
+    write_fence: Option<Arc<dyn crate::application::ports::WriteEffectFence>>,
     registration_policy: Option<Arc<dyn crate::application::ports::RegistrySetupPort>>,
 }
 enum Auth {
@@ -53,6 +55,35 @@ impl GoogleClient {
         self.read_only = true;
         self
     }
+    /// Attach one immutable final-send fence. This foundation does not qualify a host.
+    /// # Errors
+    /// Rejects readonly clients and attempts to replace a previously installed fence.
+    pub fn with_write_fence(
+        mut self,
+        fence: Arc<dyn crate::application::ports::WriteEffectFence>,
+    ) -> Result<Self, String> {
+        if self.read_only || self.write_fence.is_some() {
+            return Err("write effect fence incompatible".into());
+        }
+        self.write_fence = Some(fence);
+        Ok(self)
+    }
+    async fn permit_effect(&self, preview: &crate::domain::operation::Preview) -> bool {
+        match &self.write_fence {
+            Some(fence) => fence.permit(preview).await.is_ok(),
+            None => true,
+        }
+    }
+    fn record_write_status(&self, id: &str, status: u16) {
+        // Optional diagnostics cannot change the source outcome. A poisoned
+        // diagnostic cache leaves status unknown; no provider body is retained.
+        if let Ok(mut records) = self.write_statuses.lock() {
+            if records.len() >= 64 {
+                records.pop_first();
+            }
+            records.insert(id.into(), status);
+        }
+    }
     fn client() -> Result<reqwest::Client, String> {
         reqwest::Client::builder()
             .timeout(Duration::from_secs(10))
@@ -77,6 +108,8 @@ impl GoogleClient {
             auth: Arc::new(Auth::Static(token.into())),
             read_only: false,
             registration_policy: None,
+            write_fence: None,
+            write_statuses: Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::new())),
         })
     }
     pub fn service_account(email: String, pem: &str) -> Result<Self, String> {
@@ -154,6 +187,25 @@ impl GoogleClient {
         Self::with_key(email, key, scopes, true)
     }
 
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    pub(crate) fn workspace_key(
+        email: String,
+        key: jsonwebtoken::EncodingKey,
+        sheets: bool,
+        documents: bool,
+    ) -> Result<Self, String> {
+        let scopes = [
+            (sheets, "https://www.googleapis.com/auth/spreadsheets"),
+            (documents, "https://www.googleapis.com/auth/documents"),
+        ]
+        .into_iter()
+        .filter_map(|(enabled, scope)| enabled.then_some(scope))
+        .collect::<Vec<_>>();
+        if scopes.is_empty() || email.is_empty() {
+            return Err("workspace credential capabilities missing".into());
+        }
+        Self::with_key(email, key, scopes, false)
+    }
     fn with_key(
         email: String,
         key: jsonwebtoken::EncodingKey,
@@ -172,6 +224,8 @@ impl GoogleClient {
             }),
             read_only,
             registration_policy: None,
+            write_fence: None,
+            write_statuses: Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::new())),
         })
     }
     async fn token(&self) -> Result<String, CoreError> {
@@ -273,12 +327,18 @@ impl GoogleClient {
         document: &crate::domain::registry::Document,
         preview: &crate::domain::operation::Preview,
     ) -> WriteOutcome {
-        if self.read_only {
+        if self.read_only
+            || (self.write_fence.is_some()
+                && (preview.record_id != document.id || preview.spreadsheet != document.alias))
+        {
             return WriteOutcome::Rejected;
         }
         let result = tokio::time::timeout(Duration::from_secs(10), async {
             let request = crate::domain::documents::requests(preview)?;
             let token = self.token().await?;
+            if !self.permit_effect(preview).await {
+                return Ok(WriteOutcome::Rejected);
+            }
             let response = self
                 .client
                 .post(format!(
@@ -291,6 +351,7 @@ impl GoogleClient {
                 .await
                 .map_err(|_| CoreError::upstream())?;
             let status = response.status();
+            self.record_write_status(&preview.operation_id, status.as_u16());
             if status.is_success() {
                 return Ok::<WriteOutcome, CoreError>(if bounded(response).await.is_ok() {
                     WriteOutcome::Accepted
@@ -335,11 +396,20 @@ impl GoogleClient {
         s: &Spreadsheet,
         p: &crate::domain::operation::Preview,
     ) -> WriteOutcome {
-        if self.read_only {
+        if self.read_only
+            || (self.write_fence.is_some()
+                && (p.spreadsheet != s.alias
+                    || p.record_id
+                        .rsplit_once(':')
+                        .is_none_or(|(id, _)| id != s.id)))
+        {
             return WriteOutcome::Rejected;
         }
         let result = tokio::time::timeout(Duration::from_secs(10), async {
             let token = self.token().await?;
+            if !self.permit_effect(p).await {
+                return Ok(WriteOutcome::Rejected);
+            }
             let response = self
                 .client
                 .post(format!("{}/spreadsheets/{}:batchUpdate", self.base, s.id))
@@ -355,6 +425,7 @@ impl GoogleClient {
                 .await
                 .map_err(|_| CoreError::upstream())?;
             let status = response.status();
+            self.record_write_status(&p.operation_id, status.as_u16());
             Ok::<_, CoreError>(if status.is_success() {
                 if bounded(response).await.is_ok() {
                     WriteOutcome::Accepted
@@ -410,6 +481,9 @@ impl GoogleClient {
     ) -> Result<WriteOutcome, CoreError> {
         let schema = v.write_schema.as_ref().ok_or_else(CoreError::invalid)?;
         let token = self.token().await?;
+        if !self.permit_effect(p).await {
+            return Ok(WriteOutcome::Rejected);
+        }
         let title = v.title.replace('\'', "''");
         let request = if p.action == "append" {
             let last = (b'A' + 1 + schema.fields.len() as u8) as char;
@@ -548,6 +622,9 @@ fn raw(value: &Value) -> Value {
 }
 
 impl crate::application::ports::WorkspacePort for GoogleClient {
+    fn take_write_status(&self, operation: &str) -> Option<u16> {
+        self.write_statuses.lock().ok()?.remove(operation)
+    }
     fn write_grid<'a>(
         &'a self,
         s: &'a Spreadsheet,

@@ -10,6 +10,8 @@ pub mod sheets_search;
 pub mod sheets_summary;
 pub mod source_checks;
 mod source_gate;
+mod source_write_gate;
+pub mod source_writes;
 pub mod tabs;
 pub mod writes;
 

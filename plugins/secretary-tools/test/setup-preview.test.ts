@@ -28,3 +28,13 @@ test('connection confirmation names the successful receipt and never claims a wr
  expect(text.length).toBeLessThanOrEqual(512);
  expect(()=>setupApprovalDescription({operation_id,action:'confirm_source_check',preview_digest:digest,before:{...before,read_test:'failed'},after})).toThrow('SETUP_INVALID_RESPONSE');
 });
+
+test('conditional write activation and its successful-test confirmation disclose editing activation',()=>{
+ const target={resource:{kind:'document',alias:'notes'},tab_id:'t.0',sheet_id:null,write_area:null,physical_id:'fixture-doc',definition:digest,family:'docs_replace'};
+ const p={resource_kind:'registry',operation_id:randomUUID(),action:'request_write_activation',preview_digest:digest,fields:{target},before:null,after:{target,activate_after_success:true}};
+ expect(setupApprovalDescription(p)).toContain('after observed test success and owner confirmation');
+ const probe_id=randomUUID(),before={probe_id,target,write_activation:'awaiting_confirmation'};
+ const confirmation={...p,action:'confirm_write_check',fields:{target,probe_id},before,after:{...before,write_activation:'active'}};
+ expect(setupApprovalDescription(confirmation)).toContain('AND activate editing');
+ expect(()=>setupApprovalDescription({...confirmation,before:{...before,write_activation:'failed'}})).toThrow();
+});

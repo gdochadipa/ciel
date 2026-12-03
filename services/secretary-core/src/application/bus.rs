@@ -15,6 +15,7 @@ use std::sync::Arc;
 enum ExecutionPolicy {
     Legacy,
     ReadOnly,
+    ManagedWrites,
     Setup,
 }
 
@@ -87,7 +88,11 @@ impl CommandBus {
         mut self,
         mut setup: super::setup::RegistrySetup,
     ) -> Result<Self, String> {
-        if !self.is_read_only() || self.setup.is_some() || setup.owner() != self.owner.as_ref() {
+        if !self.is_read_only()
+            || self.setup.is_some()
+            || setup.owner() != self.owner.as_ref()
+            || setup.write_checks.is_some()
+        {
             return Err("setup management requires the same admitted read-only owner".into());
         }
         setup.active_registry = Some(self.registry.clone());
@@ -97,6 +102,62 @@ impl CommandBus {
                 checks: checks.clone(),
             });
         }
+        self.setup = Some(Arc::new(setup));
+        Ok(self)
+    }
+    /// Compose the separately admitted workspace profile with independent write gates.
+    /// This foundation is not host admission; protected startup supplies its authority.
+    /// # Errors
+    /// Denies changed read scope, missing checks, foreign owner or duplicate management.
+    pub fn with_managed_write_runtime(
+        mut self,
+        registry: Registry,
+        source: Arc<dyn WorkspacePort>,
+        setup: super::setup::RegistrySetup,
+    ) -> Result<Self, String> {
+        if !self.is_read_only() || self.setup.is_some() || setup.owner() != self.owner.as_ref() {
+            return Err("managed write binding".into());
+        }
+        registry.validate()?;
+        let checks = setup
+            .write_checks
+            .clone()
+            .ok_or("managed write checks required")?;
+        let mut readonly = registry.clone();
+        for doc in &mut readonly.documents {
+            doc.writable = false;
+        }
+        for sheet in &mut readonly.spreadsheets {
+            sheet.create_tabs = false;
+            for view in &mut sheet.views {
+                view.writable_range = None;
+                view.write_schema = None;
+            }
+        }
+        readonly.validate_read_only()?;
+        if serde_json::to_value(&readonly).map_err(|_| "managed write registry")?
+            != serde_json::to_value(self.registry.as_ref()).map_err(|_| "managed read registry")?
+        {
+            return Err("managed write read-scope mismatch".into());
+        }
+        let read = if let Some(read_checks) = &setup.read_checks {
+            Arc::new(super::source_gate::ConfirmedSource {
+                source: source.clone(),
+                checks: read_checks.clone(),
+            }) as Arc<dyn WorkspacePort>
+        } else {
+            return Err("managed read checks required".into());
+        };
+        self.source = Arc::new(super::source_write_gate::ManagedWriteSource {
+            source,
+            reads: read,
+            checks,
+        });
+        // Keep confirmed read access separate from the independently gated effects.
+        self.registry = Arc::new(registry);
+        self.policy = ExecutionPolicy::ManagedWrites;
+        let mut setup = setup;
+        setup.active_registry = Some(Arc::new(readonly));
         self.setup = Some(Arc::new(setup));
         Ok(self)
     }
@@ -149,6 +210,23 @@ impl CommandBus {
     pub fn with_writes(mut self, writes: Writes) -> Self {
         self.writes = Some(Arc::new(writes));
         self
+    }
+    pub(super) fn check_managed_capture(
+        &self,
+        change: &crate::domain::write_task::TaskCapture,
+    ) -> Result<(), CoreError> {
+        if self.policy != ExecutionPolicy::ManagedWrites {
+            return Ok(());
+        }
+        let supported = match change {
+            crate::domain::write_task::TaskCapture::Grid(c) => c.action == "update",
+            crate::domain::write_task::TaskCapture::Document(c) => c.action == "replace_text",
+            _ => false,
+        };
+        if !supported {
+            return Err(CoreError(ErrorKind::Forbidden, "write_action_unsupported"));
+        }
+        Ok(())
     }
     pub(crate) fn task_writes(&self) -> Result<&Writes, CoreError> {
         if self.is_read_only() {

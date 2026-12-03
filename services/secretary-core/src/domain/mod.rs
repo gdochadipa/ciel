@@ -19,9 +19,13 @@ pub mod setup;
 pub mod sheets_summary;
 pub mod source_activation;
 pub mod source_checks;
+pub mod source_writes;
 pub mod tabs;
 pub mod write_model;
 pub mod write_task;
 
 #[cfg(any(test, all(target_os = "linux", target_env = "gnu")))]
 pub(crate) mod service_admission;
+
+#[cfg(any(test, all(target_os = "linux", target_env = "gnu")))]
+pub(crate) mod workspace_policy;

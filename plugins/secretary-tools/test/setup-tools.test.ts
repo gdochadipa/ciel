@@ -132,3 +132,13 @@ test('incomplete native preparation cannot borrow an absent ACK entry',async()=>
  if(release===undefined)throw Error('fixture release');release({operation_id:id,resource_kind:'registry',state:'applied'});
  expect(await preparing).toBeUndefined();expect(actions).toEqual(['status']);
 });
+
+test('write activation is explicit and disposable probe identities are native generated',async()=>{
+ const h=host(),approvals=new SetupApprovals();
+ const client:SetupClient={check(){},async request(command){return {command};}};
+ const activation=await executeSetupTool('ciel_setup_preview',{activate_write:{kind:'document',alias:'notes',tab_id:'t.0'}},h.context,client,approvals);
+ expect(activation.command).toMatchObject({action:'preview_write_activation',resource:{kind:'document',alias:'notes'},tab_id:'t.0'});
+ const consent=randomUUID();
+ const probe=await executeSetupTool('ciel_setup_preview',{test_write:{activation_id:consent,change:{kind:'document',document:'notes',tab_id:'t.0',find:'Disposable',replacement:'Verified'}}},h.context,client,approvals);
+ expect(probe.command).toMatchObject({action:'preview_write_probe',activation_id:consent,change:{kind:'document',document:'notes',tab_id:'t.0',action:'replace_text',fields:{find:'Disposable',replacement:'Verified'}}});
+});

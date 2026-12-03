@@ -9,6 +9,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         return Ok(());
     }
+    if args.first().is_some_and(|v| v == "service")
+        && args.get(1).is_some_and(|v| v == "start-workspace")
+    {
+        std::process::exit(secretary_core::infrastructure::service_runtime::start_workspace(&args));
+    }
     if args.first().is_some_and(|value| value == "service")
         && args
             .get(1)

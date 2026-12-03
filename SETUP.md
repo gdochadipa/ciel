@@ -642,3 +642,28 @@ Keep unrelated OpenClaw state, workspaces and memory intact.
 When asking for help, provide the reviewed commit, command exit status, redacted
 plugin status and offline summary. Keep tokens, private keys, target IDs, personal
 contents and raw provider logs on the host.
+
+## Enable editing after a disposable test
+
+Read and edit permissions are saved separately from activation. On an operator-
+provisioned protected workspace runtime, Ciel can help you select a disposable
+location, show the exact edit, run it with your approval and read the result back.
+Confirming a successful test activates the editing scope you previously approved
+conditionally. Existing unchanged permission choices are reused.
+
+Start with a unique disposable text marker in one Docs tab or one empty Sheets
+cell inside the saved editing area. The first version supports literal cell
+updates and simple text replacement. Append, formulas, tab creation and structured
+tables require separate future support and tests. Test status applies to that
+resource/view and action family. The menu shows individual Docs tab scopes.
+
+If a write's result is unknown, ask Ciel to inspect the same operation. It observes
+instead of sending another write. The test marker remains in place; cleanup is
+optional and requires its own preview and approval. A failed or uncertain test
+cannot be confirmed as successful. Revoking permission invalidates older consent,
+including when permission is granted again later.
+
+Operators: use the separate [workspace admission contract](contracts/workspace-write-admission.md)
+for startup prerequisites. The readonly startup and its qualification do not enable
+editing. Keep live write and native transport activation off until their evidence
+and target-specific authorization are available.

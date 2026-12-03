@@ -141,6 +141,7 @@ const entry=defineToolPlugin({
   schedulerQualified:Type.Optional(Type.Boolean({default:false})),
   summaryMemoryEnabled:Type.Optional(Type.Boolean({default:false})),
   readOnlyRuntime:Type.Optional(Type.Boolean({default:false})),
+  workspaceWriteRuntime:Type.Optional(Type.Boolean({default:false})),
   setupOnly:Type.Optional(Type.Boolean({default:false})),
   setupManagementEnabled:Type.Optional(Type.Boolean({default:false})),
   setupAgentId:Type.Optional(Type.String({minLength:1,maxLength:256})),

@@ -132,6 +132,19 @@ fn id() -> String {
 }
 
 #[tokio::test]
+async fn setup_only_cannot_turn_a_saved_write_grant_into_probe_authority() {
+    let f = Fixture::new(false).await;
+    let command: SetupCommand = serde_json::from_value(json!({
+        "action":"preview_write_activation","operation_id":id(),
+        "resource":{"kind":"document","alias":"notes"},"tab_id":"t.0"
+    }))
+    .expect("write activation is a typed setup command");
+    let error = f.setup.execute(command).await.unwrap_err();
+    assert_eq!(error.1, "write_probe_not_admitted");
+    assert_eq!(f.target.sends.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
 async fn owner_preview_approval_and_replay_publish_once() {
     let f = Fixture::new(false).await;
     let op = id();

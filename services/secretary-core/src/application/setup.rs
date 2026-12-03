@@ -16,6 +16,31 @@ use tokio::sync::Mutex;
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SetupCommand {
+    /// Request conditional editing activation; never grants provider dispatch.
+    PreviewWriteActivation {
+        /// Native-generated immutable operation identity.
+        operation_id: String,
+        /// One saved physical resource/view.
+        resource: ActivationResource,
+        /// Exact Docs tab; absent for Sheets.
+        tab_id: Option<String>,
+    },
+    /// Prepare one disposable exact change under previously approved conditional consent.
+    PreviewWriteProbe {
+        /// Native-generated immutable provider operation identity.
+        operation_id: String,
+        /// Applied conditional activation consent.
+        activation_id: String,
+        /// One supported exact edit, never arbitrary provider JSON.
+        change: crate::domain::write_task::TaskCapture,
+    },
+    /// Confirm an observed successful probe and complete conditional activation.
+    PreviewWriteConfirmation {
+        /// Native-generated acknowledgement identity.
+        operation_id: String,
+        /// Existing exact write-probe operation, never a caller success flag.
+        probe_id: String,
+    },
     /// Prepare an acknowledgement of one successful recorded source test.
     PreviewConfirmation {
         /// Trusted native-generated immutable operation UUID.
@@ -85,8 +110,9 @@ pub struct RegistrySetup {
     generation: String,
     store: Arc<dyn OperationStore>,
     target: Arc<dyn RegistrySetupPort>,
-    writer: Mutex<()>,
+    writer: Arc<Mutex<()>>,
     pub(super) active_registry: Option<Arc<Registry>>,
+    pub(super) write_checks: Option<Arc<super::source_writes::SourceWrites>>,
     pub(super) read_checks: Option<Arc<super::source_checks::SourceReadChecks>>,
 }
 
@@ -127,12 +153,37 @@ impl RegistrySetup {
             generation,
             store,
             target,
-            writer: Mutex::new(()),
+            writer: Arc::new(Mutex::new(())),
             active_registry: None,
             read_checks: None,
+            write_checks: None,
         })
     }
 
+    /// Attach write coordination; production composition supplies independent admission.
+    /// # Errors
+    /// Rejects duplicate or foreign owner/agent composition.
+    pub fn with_write_checks(
+        mut self,
+        checks: super::source_writes::SourceWrites,
+    ) -> Result<Self, CoreError> {
+        if self.write_checks.is_some()
+            || checks.scope.owner != self.owner
+            || checks.scope.agent != self.agent
+        {
+            return Err(error(ErrorKind::Forbidden, "write_check_scope"));
+        }
+        // Registry changes, probes and ordinary effects share one writer fence.
+        // SourceWrites methods are reached only while this outer guard is held.
+        self.writer = checks.writer.clone();
+        self.write_checks = Some(Arc::new(checks));
+        Ok(self)
+    }
+    fn write_checks(&self) -> Result<&super::source_writes::SourceWrites, CoreError> {
+        self.write_checks
+            .as_deref()
+            .ok_or(error(ErrorKind::Forbidden, "write_probe_not_admitted"))
+    }
     /// Configured owner, used only for composition and private reply verification.
     pub fn owner(&self) -> &str {
         &self.owner
@@ -169,6 +220,37 @@ impl RegistrySetup {
     pub async fn execute(&self, command: SetupCommand) -> Result<Value, CoreError> {
         let _writer = self.writer.lock().await;
         match command {
+            SetupCommand::PreviewWriteProbe {
+                operation_id,
+                activation_id,
+                change,
+            } => {
+                self.write_checks()?
+                    .probe_preview(&operation_id, &activation_id, change, &self.generation)
+                    .await
+            }
+            SetupCommand::PreviewWriteActivation {
+                operation_id,
+                resource,
+                tab_id,
+            } => {
+                self.write_checks()?
+                    .activation_preview(
+                        &operation_id,
+                        &resource,
+                        tab_id.as_deref(),
+                        &self.generation,
+                    )
+                    .await
+            }
+            SetupCommand::PreviewWriteConfirmation {
+                operation_id,
+                probe_id,
+            } => {
+                self.write_checks()?
+                    .confirmation_preview(&operation_id, &probe_id, &self.generation)
+                    .await
+            }
             SetupCommand::CheckAccess { resource } => {
                 if self.active_registry.is_none() {
                     return Err(error(ErrorKind::Forbidden, "source_runtime_not_admitted"));
@@ -202,7 +284,17 @@ impl RegistrySetup {
                 decision,
             } => {
                 let operation = self.operation(&operation_id).await?;
-                self.current_generation(&operation)?;
+                if operation.preview.resource_kind == ResourceKind::Registry {
+                    self.current_generation(&operation)?;
+                } else if self
+                    .write_checks()?
+                    .probe_record(&operation_id)
+                    .await?
+                    .generation
+                    != self.generation
+                {
+                    return Err(error(ErrorKind::Conflict, "setup_new_preview_required"));
+                }
                 let decision = match decision {
                     SetupDecision::Approve => "approve",
                     SetupDecision::Reject => "reject",
@@ -211,6 +303,9 @@ impl RegistrySetup {
                     .store
                     .approve(&operation_id, &preview_digest, decision)
                     .await?;
+                if decided.preview.resource_kind != ResourceKind::Registry {
+                    return self.write_checks()?.probe_public(&decided).await;
+                }
                 Ok(public(&decided))
             }
             SetupCommand::Apply { operation_id } => self.apply(&operation_id).await,
@@ -220,12 +315,15 @@ impl RegistrySetup {
     async fn status(&self) -> Result<Value, CoreError> {
         let snapshot = self.target.snapshot()?;
         let active = self.active_registry.as_deref();
-        let mut value = json!({"profile":if active.is_some() {"source_readonly"} else {"setup_only"},"provider_access":active.is_some(),"configuration_present":snapshot.registry.is_some(),
+        let mut value = json!({"profile":if active.is_some() {if self.write_checks.is_some(){"source_workspace"}else{"source_readonly"}} else {"setup_only"},"provider_access":active.is_some(),"configuration_present":snapshot.registry.is_some(),
             "registry_revision":snapshot.revision,"summary":snapshot.registry.as_ref().map(summary),
             "registry":snapshot.registry,"active_registry":active,
             "menu":super::setup_menu::menu(snapshot.registry.as_ref(),active,self.read_checks.is_some()),
             "requires_qualification":true,"business_tools_enabled":active.is_some()});
         if let Some(checks) = &self.read_checks {
+            checks.annotate(&mut value["menu"]).await?;
+        }
+        if let Some(checks) = &self.write_checks {
             checks.annotate(&mut value["menu"]).await?;
         }
         if serde_json::to_vec(&value)
@@ -281,7 +379,10 @@ impl RegistrySetup {
         if let Some(checks) = &self.read_checks {
             checks.annotate(&mut menu).await?;
         }
-        let result = json!({"profile":if active.is_some() {"source_readonly"} else {"setup_only"},
+        if let Some(checks) = &self.write_checks {
+            checks.annotate(&mut menu).await?;
+        }
+        let result = json!({"profile":if active.is_some() {if self.write_checks.is_some(){"source_workspace"}else{"source_readonly"}} else {"setup_only"},
             "provider_access":active.is_some(),"registry_revision":snapshot.revision,
             "active_mapping_version":active.map(|r|r.version.as_str()),"menu":menu,"next_cursor":next,
             "requires_qualification":true,"business_tools_enabled":active.is_some()});
@@ -300,8 +401,15 @@ impl RegistrySetup {
             return Err(error(ErrorKind::InvalidInput, "setup_invalid_operation_id"));
         }
         let operation = self.store.get(id).await?;
-        if operation.preview.resource_kind != ResourceKind::Registry
-            || operation.preview.actor != self.owner
+        if operation.preview.resource_kind != ResourceKind::Registry {
+            if operation.preview.actor != self.owner
+                || self.write_checks()?.probe_record(id).await.is_err()
+            {
+                return Err(error(ErrorKind::Forbidden, "setup_operation_required"));
+            }
+            return Ok(operation);
+        }
+        if operation.preview.actor != self.owner
             || operation.preview.fields["agent_id"] != self.agent
         {
             return Err(error(ErrorKind::Forbidden, "setup_operation_required"));
@@ -521,7 +629,21 @@ impl RegistrySetup {
 
     async fn apply(&self, id: &str) -> Result<Value, CoreError> {
         let operation = self.operation(id).await?;
+        if operation.preview.resource_kind != ResourceKind::Registry {
+            if self.write_checks()?.probe_record(id).await?.generation != self.generation
+                && operation.state != OperationState::Applied
+            {
+                return Err(error(ErrorKind::Conflict, "setup_new_preview_required"));
+            }
+            return self.write_checks()?.apply_probe(&operation).await;
+        }
         if operation.state == OperationState::Applied {
+            if matches!(
+                operation.preview.action.as_str(),
+                "request_write_activation" | "confirm_write_check"
+            ) {
+                return self.write_checks()?.public_current(&operation).await;
+            }
             return Ok(public(&operation));
         }
         self.current_generation(&operation)?;
@@ -544,6 +666,12 @@ impl RegistrySetup {
                 .await
                 .map_err(|_| error(ErrorKind::Unavailable, "setup_outcome_unknown"))?;
             return Ok(public(&stored));
+        }
+        if operation.preview.action == "confirm_write_check" {
+            return self.write_checks()?.apply_confirmation(&operation).await;
+        }
+        if operation.preview.action == "request_write_activation" {
+            return self.write_checks()?.apply_activation(&operation).await;
         }
         let candidate: Registry = serde_json::from_value(operation.preview.after.clone())
             .map_err(|_| error(ErrorKind::Unavailable, "setup_evidence_unavailable"))?;
@@ -576,6 +704,11 @@ impl RegistrySetup {
             RegistrySetupWrite::KnownFailure => Outcome::KnownFailure,
             RegistrySetupWrite::Uncertain => Outcome::Uncertain,
         };
+        if matches!(outcome, Outcome::Applied | Outcome::Uncertain) {
+            if let Some(checks) = &self.write_checks {
+                checks.invalidate(id, &candidate).await?;
+            }
+        }
         let operation = self
             .store
             .finish(id, outcome)
@@ -586,11 +719,35 @@ impl RegistrySetup {
 
     async fn inspect(&self, id: &str) -> Result<Value, CoreError> {
         let operation = self.operation(id).await?;
+        if operation.preview.resource_kind != ResourceKind::Registry {
+            return if matches!(
+                operation.state,
+                OperationState::Applying
+                    | OperationState::Uncertain
+                    | OperationState::Reconciliation
+            ) {
+                self.write_checks()?.reconcile_probe(&operation).await
+            } else {
+                self.write_checks()?.probe_public(&operation).await
+            };
+        }
         if !matches!(
             operation.state,
             OperationState::Applying | OperationState::Uncertain | OperationState::Reconciliation
         ) {
+            if matches!(
+                operation.preview.action.as_str(),
+                "request_write_activation" | "confirm_write_check"
+            ) {
+                return self.write_checks()?.public_current(&operation).await;
+            }
             return Ok(public(&operation));
+        }
+        if operation.preview.action == "confirm_write_check" {
+            return self
+                .write_checks()?
+                .reconcile_confirmation(&operation)
+                .await;
         }
         if operation.preview.action == "confirm_source_check" {
             let check = operation.preview.fields["selection"]["confirm_check"]
@@ -620,12 +777,17 @@ impl RegistrySetup {
         let actual = self.target.observe()?;
         // Configuration-only fulfillment: observe current exact intent, never resend.
         let outcome = if serde_json::to_value(actual.registry).map_err(|_| CoreError::invalid())?
-            == serde_json::to_value(Some(expected)).map_err(|_| CoreError::invalid())?
+            == serde_json::to_value(Some(&expected)).map_err(|_| CoreError::invalid())?
         {
             Outcome::Applied
         } else {
             Outcome::Conflict
         };
+        if matches!(outcome, Outcome::Applied) {
+            if let Some(checks) = &self.write_checks {
+                checks.invalidate(id, &expected).await?;
+            }
+        }
         let operation = self.store.finish(id, outcome).await?;
         Ok(public(&operation))
     }
@@ -637,6 +799,12 @@ fn summary(registry: &Registry) -> Value {
 }
 
 fn public(operation: &Operation) -> Value {
+    if matches!(
+        operation.preview.action.as_str(),
+        "request_write_activation" | "confirm_write_check"
+    ) {
+        return super::source_writes::SourceWrites::public(operation);
+    }
     let p = &operation.preview;
     let mut result = json!({"resource_kind":"registry","operation_id":p.operation_id,"state":operation.state.as_str(),
         "action":p.action,"activation_requested":p.action=="request_source_activation"&&operation.state==OperationState::Applied,

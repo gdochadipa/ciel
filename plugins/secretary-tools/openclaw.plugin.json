@@ -40,6 +40,10 @@
         "type": "boolean",
         "default": false
       },
+      "workspaceWriteRuntime": {
+        "type": "boolean",
+        "default": false
+      },
       "setupOnly": {
         "type": "boolean",
         "default": false

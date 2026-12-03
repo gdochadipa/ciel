@@ -7058,6 +7058,80 @@
               }
             },
             "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "preview_write_activation"
+              },
+              "operation_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "resource": {
+                "$ref": "#/components/schemas/SetupActivationResource"
+              },
+              "tab_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              }
+            },
+            "required": [
+              "action",
+              "operation_id",
+              "resource"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "preview_write_probe"
+              },
+              "operation_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "activation_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "change": {
+                "$ref": "#/components/schemas/SetupWriteProbeChange"
+              }
+            },
+            "required": [
+              "action",
+              "operation_id",
+              "activation_id",
+              "change"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "const": "preview_write_confirmation"
+              },
+              "operation_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "probe_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "action",
+              "operation_id",
+              "probe_id"
+            ],
+            "additionalProperties": false
           }
         ]
       },
@@ -7131,6 +7205,124 @@
                 "minLength": 1,
                 "maxLength": 100,
                 "pattern": "^[A-Za-z0-9_-]+$"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "SetupWriteProbeChange": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "operation_id",
+              "document",
+              "tab_id",
+              "action",
+              "fields"
+            ],
+            "properties": {
+              "kind": {
+                "const": "document"
+              },
+              "operation_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "document": {
+                "type": "string"
+              },
+              "tab_id": {
+                "type": "string"
+              },
+              "action": {
+                "const": "replace_text"
+              },
+              "fields": {
+                "type": "object",
+                "required": [
+                  "find",
+                  "replacement"
+                ],
+                "properties": {
+                  "find": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2048
+                  },
+                  "replacement": {
+                    "type": "string",
+                    "maxLength": 8192
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "operation_id",
+              "spreadsheet",
+              "view",
+              "action",
+              "fields"
+            ],
+            "properties": {
+              "kind": {
+                "const": "grid"
+              },
+              "operation_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "spreadsheet": {
+                "type": "string"
+              },
+              "view": {
+                "type": "string"
+              },
+              "action": {
+                "const": "update"
+              },
+              "record_id": {
+                "type": "null"
+              },
+              "fields": {
+                "type": "object",
+                "required": [
+                  "range",
+                  "values"
+                ],
+                "properties": {
+                  "range": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "values": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 1,
+                    "items": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 1,
+                      "items": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean"
+                        ],
+                        "minLength": 1
+                      }
+                    }
+                  }
+                },
+                "additionalProperties": false
               }
             },
             "additionalProperties": false

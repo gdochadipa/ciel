@@ -59,6 +59,7 @@ test('managed readonly profile retains business factories and scopes setup to th
 });
 
 async function connectionFixture(activation,permissions) {
+ const writeMode=activation?.startsWith('write_')===true;
  const grid=activation?.startsWith('grid_')===true;
  const activationTarget=grid?{kind:'spreadsheet',alias:'budget',view:'overview'}:{kind:'document',alias:'notes'};
  const directory=await realpath(await mkdtemp(join(tmpdir(),'ciel-sdk-source-check-')));
@@ -67,10 +68,10 @@ async function connectionFixture(activation,permissions) {
  const key='2'.repeat(64);await writeFile(keyFile,key+'\n',{mode:0o600});
  const proof=(...parts)=>{const h=createHmac('sha256',key);for(const part of parts)h.update(part);return h.digest('hex');};
  const checkId=randomUUID(),generation=randomUUID(),events=[],hooks=acceptanceHooks(),tools=new Map();
- const pluginConfig={owner:'owner',readOnlyRuntime:true,setupManagementEnabled:true,setupAgentId:'selected',setupChannel:'telegram',setupKeyFile:keyFile};
+ const pluginConfig={owner:'owner',readOnlyRuntime:!writeMode,...(writeMode?{workspaceWriteRuntime:true}:{}),setupManagementEnabled:true,setupAgentId:'selected',setupChannel:'telegram',setupKeyFile:keyFile};
  const config={plugins:{entries:{'secretary-tools':{enabled:true,config:pluginConfig}}},approvals:{plugin:{enabled:true,mode:'targets',agentFilter:['selected'],targets:[{channel:'telegram',to:'owner'}]}}};
  const context={agentId:'selected',workspaceDir:workspace,sessionKey:'private-owner',sessionId:'incarnation',requesterSenderId:'owner',senderIsOwner:true,getRuntimeConfig(){return config;},assertInvocationCurrent(){}};
- entry.register({pluginConfig,on:hooks.on,registerTool(factory,options){tools.set(options.name,factory.create(context));}});
+ entry.register({pluginConfig,runtime:{gateway:{}},on:hooks.on,registerTool(factory,options){tools.set(options.name,factory.create(context));}});
  const abort=new AbortController(),originalFetch=globalThis.fetch;
  const before={check_id:checkId,target:{resource:{kind:'document',alias:'notes'},physical_id:'synthetic-doc',definition:'a'.repeat(64)},checked_at:Math.floor(Date.now()/1000),read_test:'passed',write_test:'not_checked',source_fingerprint:'b'.repeat(64),error_code:null,owner_confirmation:'pending',confirmation_operation_id:null};
  let preview,stop=false,approve,started;
@@ -90,6 +91,14 @@ async function connectionFixture(activation,permissions) {
   }else if(command.action==='preview_confirmation'){
    assert.equal(command.check_id,checkId);
    preview={resource_kind:'registry',action:'confirm_source_check',operation_id:command.operation_id,preview_digest:'c'.repeat(64),state:'previewed',expires_at:new Date(Date.now()+60000).toISOString(),before,after:{...before,owner_confirmation:'confirmed',confirmation_operation_id:command.operation_id}};
+   data=preview;
+  }else if(['preview_write_activation','preview_write_probe','preview_write_confirmation'].includes(command.action)){
+   assert(writeMode);const target={resource:{kind:'document',alias:'notes'},tab_id:'t.0',sheet_id:null,write_area:null,physical_id:'synthetic-doc',definition:'a'.repeat(64),family:'docs_replace'};
+   const activationId='11111111-1111-4111-8111-111111111111',probeId='22222222-2222-4222-8222-222222222222';
+   preview={resource_kind:'registry',action:command.action==='preview_write_activation'?'request_write_activation':'confirm_write_check',operation_id:command.operation_id,preview_digest:'c'.repeat(64),state:'previewed',expires_at:new Date(Date.now()+60000).toISOString(),fields:{target,probe_id:probeId,activation_id:activationId}};
+   if(command.action==='preview_write_activation'){assert.deepEqual(command.resource,target.resource);preview.before=null;preview.after={target,activate_after_success:true};}
+   else if(command.action==='preview_write_confirmation'){assert.equal(command.probe_id,probeId);preview.before={probe_id:probeId,target,write_activation:'awaiting_confirmation'};preview.after={...preview.before,write_activation:'active'};}
+   else{assert.equal(command.activation_id,activationId);assert.equal(command.change.operation_id,command.operation_id);preview={...preview,resource_kind:'google_docs',action:'replace_text',document:'notes',tab_id:'t.0',record_id:'synthetic-doc',fields:command.change.fields,before:{text:'Disposable\n'},after:{text:'Verified\n'},write_probe:{target,activation_id:activationId,operation_id:command.operation_id,confirmation_id:null}};}
    data=preview;
   }else if(command.action==='preview_activation'){
    assert.deepEqual(command.resources,[activationTarget]);
@@ -206,4 +215,22 @@ for(const mode of ['legacy_readonly','saved_readonly'])test(`built SDK preserves
   assert.match(hook.requireApproval.description,/saved permissions unchanged/);
   assert.deepEqual(f.events,['preview_activation','status']);
  } finally {await f.close();}
+});
+
+for(const mode of ['write_activation','write_probe','write_confirmation'])test(`built SDK ${mode} discloses exact scope and waits for Core approval acknowledgement`,async()=>{
+ const f=await connectionFixture(mode);
+ try{
+  const input=mode==='write_activation'?{activate_write:{kind:'document',alias:'notes',tab_id:'t.0'}}:mode==='write_probe'?{test_write:{activation_id:'11111111-1111-4111-8111-111111111111',change:{kind:'document',document:'notes',tab_id:'t.0',find:'Disposable',replacement:'Verified'}}}:{confirm_write:'22222222-2222-4222-8222-222222222222'};
+  const preview=await f.run('ciel_setup_preview',input);assert.equal(preview.details.ok,true,JSON.stringify(preview.details));
+  const params={operation_id:preview.details.data.operation_id};
+  const hook=await f.hooks.beforeToolCall({toolName:'ciel_setup_apply',params},{...f.context,abortSignal:f.signal,requester:{senderId:'owner',senderIsOwner:true}});
+  assert(hook.requireApproval,JSON.stringify(hook));assert(hook.requireApproval.description.length<=512);
+  assert.match(hook.requireApproval.description,/synthetic-doc/);
+  assert.match(hook.requireApproval.description,mode==='write_activation'?/after observed test success/:mode==='write_confirmation'?/AND activate editing/:/Disposable test only/);
+  const ack=hook.requireApproval.onResolution('allow-once');await f.decisionStarted;
+  let completed=false;const apply=f.run('ciel_setup_apply',params).then(result=>{completed=true;return result;});
+  await new Promise(resolve=>setTimeout(resolve,10));assert.equal(completed,false);assert(!f.events.includes('apply'));
+  f.approve();await ack;assert.equal((await apply).details.ok,true);
+  assert.equal(f.events.filter(event=>event==='apply').length,1);
+ }finally{await f.close();}
 });

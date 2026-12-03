@@ -217,6 +217,7 @@ pub(super) async fn control(bus: &CommandBus, command: TaskControl) -> Result<Va
             context,
             change,
         } => {
+            bus.check_managed_capture(&change)?;
             let _writer = writes.writer.lock().await;
             let scope = ledger.scope(&task_id, &context).await?;
             scope.registered(&bus.registry)?;

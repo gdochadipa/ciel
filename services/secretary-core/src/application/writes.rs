@@ -15,7 +15,7 @@ use std::sync::Arc;
 pub struct Writes {
     pub journal: Arc<dyn OperationStore>,
     pub enabled: bool,
-    pub(super) writer: tokio::sync::Mutex<()>,
+    pub(crate) writer: Arc<tokio::sync::Mutex<()>>,
     pub(super) tasks: Option<Arc<dyn super::task_authority::TaskLedger>>,
 }
 impl Writes {
@@ -23,7 +23,7 @@ impl Writes {
         Self {
             journal: Arc::new(journal),
             enabled,
-            writer: tokio::sync::Mutex::new(()),
+            writer: Arc::new(tokio::sync::Mutex::new(())),
             tasks: None,
         }
     }
@@ -41,7 +41,7 @@ impl Writes {
         Self {
             journal,
             enabled,
-            writer: tokio::sync::Mutex::new(()),
+            writer: Arc::new(tokio::sync::Mutex::new(())),
             tasks: Some(Arc::new(ledger)),
         }
     }

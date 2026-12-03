@@ -221,3 +221,28 @@ fn public_typed_configuration_validation_rejects_schema_mutations() {
     unknown_policy["extra"] = json!(1);
     assert!(serde_json::from_value::<ServicePolicy>(unknown_policy).is_err());
 }
+
+#[test]
+fn separate_workspace_entry_requires_protected_write_policy_and_never_uses_readonly_fallback() {
+    let core = env!("CARGO_BIN_EXE_secretary-core");
+    let result = std::process::Command::new(core)
+        .args([
+            "service",
+            "start-workspace",
+            "--manifest",
+            "/not-installed/manifest.json",
+            "--gateway-plan",
+            "/not-installed/gateway.json",
+            "--plugin-dir",
+            "/not-installed/plugin",
+            "--promotion",
+            "/not-installed/readonly-promotion.json",
+            "--write-policy",
+            "/not-installed/write-policy.json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert!(result.stdout.is_empty());
+    assert!(result.stderr.is_empty());
+}
