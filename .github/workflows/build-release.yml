@@ -52,13 +52,17 @@ jobs:
           mkdir "$package_root/downloads" "$package_root/unpacked" "$package_root/install-root"
           chmod 700 "$package_root/install-root"
           archive="ciel-$REVISION-linux-x86_64.tar.gz"
-          python3 scripts/release.py --release "$package_root/release" --revision "$REVISION" --output "$package_root/downloads/$archive"
+          sh -n install.sh
+          python3 scripts/release.py --release "$package_root/release" --revision "$REVISION" --output "$package_root/downloads/$archive" --launcher-output "$package_root/downloads/install.sh"
           cd "$package_root/downloads"
           sha256sum -c "$archive.sha256"
+          sha256sum -c install.sh.sha256
+          bash install.sh --download-only --archive "$package_root/downloads/$archive"
           tar -xzf "$archive" -C "$package_root/unpacked"
           cd "$package_root/unpacked/ciel-$REVISION"
           cmp SETUP.md "$GITHUB_WORKSPACE/SETUP.md"
           cmp skills/ciel/SKILL.md "$GITHUB_WORKSPACE/skills/ciel/SKILL.md"
+          cmp install.sh "$GITHUB_WORKSPACE/install.sh"
           python3 install.py verify --revision "$REVISION" --release release
           python3 install.py install-files --revision "$REVISION" --release release --root "$package_root/install-root"
           cp "$package_root/smoke.json" "$package_root/downloads/smoke.json"
@@ -89,4 +93,5 @@ jobs:
         run: |
           cd downloads
           sha256sum -c "ciel-$REVISION-linux-x86_64.tar.gz.sha256"
+          sha256sum -c install.sh.sha256
           gh release create "build-$REVISION" --target "$REVISION" --prerelease --title "Ciel OpenClaw test build $REVISION" --notes 'Test prerelease for an existing OpenClaw 2026.10.7 installation on Ubuntu 24.04 x86_64 / glibc 2.39. Includes the inactive Core/plugin package, standalone installer, SETUP.md and skills/ciel. Verify SHA256 and release receipt before file installation. Follow SETUP.md for bounded agent setup. No VPS/live qualification or automatic activation.' ./*
