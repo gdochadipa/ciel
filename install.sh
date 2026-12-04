@@ -4,6 +4,7 @@ set -eu
 command -v python3 >/dev/null 2>&1 || { echo 'Ciel requires Python 3.11 or newer.' >&2; exit 1; }
 exec python3 - "$@" <<'PY'
 import argparse
+import gzip
 import hashlib
 import io
 import json
@@ -60,9 +61,15 @@ def unpack(archive, checksum, revision, work):
         data = stream.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES or hashlib.sha256(data).hexdigest() != fields[0]:
         fail('Archive checksum mismatch; nothing was installed.')
+    # Tar parsers consume PAX/GNU metadata before yielding regular members. Bound
+    # the complete expanded stream before parsing, including those hidden headers.
+    with gzip.GzipFile(fileobj=io.BytesIO(data)) as compressed:
+        expanded = compressed.read(MAX_BYTES + 1)
+    if len(expanded) > MAX_BYTES:
+        fail('Archive expanded size exceeded its limit; nothing was installed.')
     prefix = 'ciel-' + revision
     names, total = set(), 0
-    with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as packed:
+    with tarfile.open(fileobj=io.BytesIO(expanded), mode='r:') as packed:
         for member in packed:
             path = PurePosixPath(member.name)
             total += member.size

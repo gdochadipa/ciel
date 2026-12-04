@@ -115,6 +115,23 @@ class Launcher(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
             self.assertEqual(list(self.home.iterdir()), [])
 
+    def test_pax_metadata_counts_toward_complete_expanded_stream_limit(self):
+        with tarfile.open(self.archive, 'w:gz', format=tarfile.PAX_FORMAT) as packed:
+            for relative, data, kind in self.regular():
+                member = tarfile.TarInfo('ciel-' + REVISION + '/' + relative)
+                member.size = len(data)
+                member.pax_headers = {'comment': 'x' * 20000}
+                packed.addfile(member, io.BytesIO(data))
+        self.checksum = self.archive.with_name(self.archive.name + '.sha256')
+        self.checksum.write_text(hashlib.sha256(self.archive.read_bytes()).hexdigest() + '  ' + self.archive.name + '\n')
+        self.assertLess(self.archive.stat().st_size, 10000)
+        work = self.root / 'unpack'
+        work.mkdir()
+        with patch.object(self.module, 'MAX_BYTES', 10000):
+            with self.assertRaisesRegex(self.module.LauncherError, 'expanded size'):
+                self.module.unpack(self.archive, self.checksum, REVISION, work)
+        self.assertEqual(list(work.iterdir()), [])
+
     def test_old_installation_and_symlink_are_preserved(self):
         installed = self.root / 'installed'
         installed.mkdir()
