@@ -30,6 +30,9 @@ def launcher_module():
 
 class Launcher(unittest.TestCase):
     def setUp(self):
+        previous_umask = os.umask(0o077)
+        os.umask(previous_umask)
+        self.addCleanup(os.umask, previous_umask)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
