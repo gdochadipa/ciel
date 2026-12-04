@@ -61,6 +61,24 @@ logs, and report local/simulated/live evidence separately.
 
 ## Installation
 
+The shell installer is the entry point for new test installations. Download
+`install.sh` and `install.sh.sha256` from the same reviewed GitHub release,
+then run as your existing non-root OpenClaw OS user:
+
+```sh
+sha256sum -c install.sh.sha256
+bash install.sh --agent YOUR_OWNER_AGENT_ID
+```
+
+The published script selects its own release revision, checks compatibility,
+verifies/extracts the package and delegates to the existing Python installer.
+It prepares the Core/plugin and Ciel skill with services/plugin inactive.
+Use `--download-only` to verify the package without installation, or explicitly
+add `--activate-setup` to start the zero-provider setup test. Existing different
+revisions stop for preservation/review; automatic upgrades are not supported.
+See [SETUP.md](SETUP.md#shell-installer) for offline use and exact boundaries.
+Older releases may not include the shell installer assets.
+
 For testing on an existing OpenClaw **2026.10.7** host, download a reviewed
 [test prerelease](https://github.com/gdochadipa/ciel/releases), verify its checksum,
 and follow the bundled `SETUP.md`. The download targets Ubuntu 24.04 x86_64

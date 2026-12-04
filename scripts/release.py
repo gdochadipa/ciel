@@ -16,7 +16,7 @@ TARGET = {'system': 'Linux', 'machine': 'x86_64', 'libc': ['glibc', '2.39']}
 # Operator files travel beside release/, so the protected runtime's exact
 # artifact allowlist and existing release receipts remain unchanged. The archive
 # checksum covers these files, including the standalone installer, together.
-SOURCE_FILES = ('scripts/install.py', 'SETUP.md', 'skills/ciel/SKILL.md')
+SOURCE_FILES = ('scripts/install.py', 'install.sh', 'SETUP.md', 'skills/ciel/SKILL.md')
 
 
 def bundle(release, revision, output):
@@ -49,7 +49,7 @@ def bundle(release, revision, output):
                     data = path.read_bytes()
                     member = tarfile.TarInfo('ciel-' + revision + '/' + name)
                     member.size = len(data)
-                    member.mode = 0o755 if name in ('install.py', 'release/bin/secretary-core') else 0o644
+                    member.mode = 0o755 if name in ('install.py', 'install.sh', 'release/bin/secretary-core') else 0o644
                     archive.addfile(member, io.BytesIO(data))
         # Revalidate source after packaging so ordinary concurrent drift cannot be published.
         install.verify_release(release, revision)
@@ -65,14 +65,44 @@ def bundle(release, revision, output):
         raise
 
 
+def publish_launcher(revision, output):
+    """Bind the standalone entry point to this verified release, not a moving tag."""
+    output = install.plain_path(output)
+    source = install.plain_path(Path(__file__).resolve().parent.parent / 'install.sh')
+    marker = "DEFAULT_REVISION = '__CIEL_RELEASE_REVISION__'"
+    text = source.read_text()
+    if text.count(marker) != 1:
+        raise install.InstallerError('launcher revision marker must appear exactly once')
+    data = text.replace(marker, "DEFAULT_REVISION = '" + revision + "'").encode()
+    digest = hashlib.sha256(data).hexdigest()
+    created = []
+    try:
+        for path, content, mode in ((output, data, 0o755),
+                (output.with_name(output.name + '.sha256'),
+                 (digest + '  ' + output.name + '\n').encode(), 0o644)):
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+            created.append(path)
+            with os.fdopen(fd, 'wb') as stream:
+                stream.write(content)
+        return {'launcher_sha256': digest}
+    except BaseException:
+        for path in created:
+            path.unlink(missing_ok=True)
+        raise
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--release', type=Path, required=True)
     parser.add_argument('--revision', required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--launcher-output', type=Path, help='also publish a release-bound install.sh and checksum')
     args = parser.parse_args()
     try:
-        print(json.dumps(bundle(args.release, args.revision, args.output)))
+        result = bundle(args.release, args.revision, args.output)
+        if args.launcher_output is not None:
+            result.update(publish_launcher(args.revision, args.launcher_output))
+        print(json.dumps(result))
         return 0
     except (install.InstallerError, OSError, ValueError, tarfile.TarError):
         print('release bundle failed: invalid target, input or exclusive output', file=sys.stderr)

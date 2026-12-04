@@ -38,6 +38,56 @@ older 26/33-tool packages do not contain them. Installing the skill alone cannot
 activate runtime capabilities. For skill updates and visibility troubleshooting,
 see [step 7](#7-install-the-ciel-usage-skill).
 
+### Shell installer
+
+Download `install.sh` and `install.sh.sha256` from the same reviewed release on
+[GitHub Releases](https://github.com/gdochadipa/ciel/releases). Select the release
+explicitly; the script defaults to that immutable commit, not a moving latest tag.
+Ubuntu 24.04 x86_64 / glibc 2.39, Python 3.11+, sudo, and an existing OpenClaw
+2026.10.7 installation are required. No replacement OpenClaw, model provider or
+channel login is installed.
+
+As the existing **non-root OpenClaw user**, in the download directory:
+
+```bash
+sha256sum -c install.sh.sha256
+openclaw agents list --bindings
+bash install.sh --agent YOUR_OWNER_AGENT_ID
+```
+
+The launcher downloads the archive/checksum into a new private directory under
+your home, verifies the exact archive bytes, extracts only bounded regular files,
+and runs the standalone verifier. Sudo is used only for the existing Python Core
+file/setup installer. OpenClaw CLI and skill installation run as your existing
+user. An identical existing Ciel skill is reused; a customized/different skill
+stops before privileged installation for review. Current default configuration
+is prepared **inactive**. The script prints the retained package/guide path.
+
+For package inspection without sudo or host changes:
+
+```bash
+bash install.sh --download-only
+```
+
+To explicitly start the bounded setup test, add `--activate-setup` to the agent
+command. This starts the zero-provider Core profile and enables its three setup
+tools for the selected agent; it does not enable service startup on boot or qualify
+Google, approval delivery, production writes, reminders or memory. Check the native
+owner approval/denial path and confirm the result as described above.
+
+Offline/repeated download: use `--archive /absolute/path/to/ciel-COMMIT-linux-x86_64.tar.gz`;
+the matching `.sha256` sidecar is required. A source-checkout `install.sh` has no
+baked-in release: pass `--revision FULL_REVIEWED_COMMIT`. Checksum detects drift,
+not a compromised publisher; use the trusted repository and reviewed release.
+
+An older/conflicting Ciel installation stops without replacement. Follow
+[Existing installations](#existing-installations) for explicit preservation and
+upgrade planning. A partially completed setup is retained for diagnosis; the
+launcher never resets journals or reverses already completed steps automatically.
+For a new release with skill changes, preserve and review the existing skill before
+performing the intentional update in [step 7](#7-install-the-ciel-usage-skill).
+If setup is already active, inspect it rather than blindly rerunning an installer.
+
 ### Bounded native setup
 
 After installing the newly verified Core files, the operator runs one bootstrap

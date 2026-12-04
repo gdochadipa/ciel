@@ -49,10 +49,25 @@ class ReleaseCLI(unittest.TestCase):
     def write_receipt(self):
         (self.release / 'release.json').write_text(json.dumps(self.receipt))
 
-    def bundle(self):
+    def bundle(self, *extra):
         return subprocess.run([sys.executable, str(ROOT / 'scripts/release.py'),
                                '--release', str(self.release), '--revision', REVISION,
-                               '--output', str(self.archive)], capture_output=True, text=True)
+                               '--output', str(self.archive), *map(str, extra)], capture_output=True, text=True)
+
+    def test_bound_launcher_verifies_real_distribution_without_explicit_revision(self):
+        launcher = self.root / 'install.sh'
+        result = self.bundle('--launcher-output', launcher)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        checksum = launcher.with_name('install.sh.sha256').read_text().split()
+        self.assertEqual(checksum, [hashlib.sha256(launcher.read_bytes()).hexdigest(), 'install.sh'])
+        home = self.root / 'operator-home'
+        home.mkdir(mode=0o700)
+        import os
+        result = subprocess.run(['sh', str(launcher), '--download-only', '--archive', str(self.archive)],
+                                capture_output=True, text=True, env={**os.environ, 'HOME': str(home)}, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('"verified": true', result.stdout)
+        self.assertIn('Verified and extracted only', result.stdout)
 
     def test_download_contains_standalone_verifier_without_checkout_and_is_exclusive(self):
         result = self.bundle()
@@ -63,7 +78,7 @@ class ReleaseCLI(unittest.TestCase):
             self.assertTrue(all(m.isfile() for m in tar.getmembers()))
             prefix = 'ciel-' + REVISION + '/'
             self.assertEqual(set(tar.getnames()),
-                             {prefix + name for name in ('install.py', 'SETUP.md', 'skills/ciel/SKILL.md')}
+                             {prefix + name for name in ('install.py', 'install.sh', 'SETUP.md', 'skills/ciel/SKILL.md')}
                              | {prefix + 'release/' + name for name in install.ARTIFACTS | {'release.json'}})
             for member in tar.getmembers():
                 relative = Path(member.name)
@@ -79,6 +94,7 @@ class ReleaseCLI(unittest.TestCase):
                                   capture_output=True, text=True)
         self.assertEqual(verified.returncode, 0, verified.stderr)
         self.assertFalse((downloaded / '.git').exists())
+        self.assertEqual((downloaded / 'install.sh').read_bytes(), (ROOT / 'install.sh').read_bytes())
         self.assertEqual((downloaded / 'SETUP.md').read_bytes(), (ROOT / 'SETUP.md').read_bytes())
         self.assertEqual((downloaded / 'skills/ciel/SKILL.md').read_bytes(),
                          (ROOT / 'skills/ciel/SKILL.md').read_bytes())

@@ -6,6 +6,7 @@ Read local `PROGRESS.md` before continuing work when present. It records impleme
 
 - Repository rules in `.agent/rules/` and this `AGENTS.md` are versioned project instructions and may be committed. Keep them self-contained so a checkout does not need unpublished design notes to follow them.
 - Keep operational README files, executable Skill instructions and API contracts versioned because shipped workflows depend on them.
+- Publish changes on a feature branch and open a pull request against `main` for owner review. Do not push directly to `main` or merge the PR unless the owner explicitly authorizes that action.
 - Keep working documentation local: `docs/`, `PROGRESS.md`, `GLOSSARY.md`, planning records and interview notes. General code/rules commit or push authorization excludes these documents. Select code/config/test/rule paths explicitly during integration sync and staging; inspect the staged diff before committing.
 - Already tracked working documents require the same exclusion; ignore patterns do not protect them. Preserve published files and history. Publishing named working documents, deleting published docs or rewriting history requires separate explicit owner authorization.
 
