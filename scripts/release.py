@@ -13,6 +13,10 @@ import install
 
 MAX_BYTES = 100 * 1024 * 1024
 TARGET = {'system': 'Linux', 'machine': 'x86_64', 'libc': ['glibc', '2.39']}
+# Operator files travel beside release/, so the protected runtime's exact
+# artifact allowlist and existing release receipts remain unchanged. The archive
+# checksum covers these files, including the standalone installer, together.
+SOURCE_FILES = ('scripts/install.py', 'SETUP.md', 'skills/ciel/SKILL.md')
 
 
 def bundle(release, revision, output):
@@ -23,7 +27,12 @@ def bundle(release, revision, output):
     checksum = output.with_name(output.name + '.sha256')
     if output.is_relative_to(release.resolve()):
         raise install.InstallerError('archive must be outside the release')
-    files = {'install.py': Path(__file__).with_name('install.py')}
+    source = Path(__file__).resolve().parent.parent
+    files = {('install.py' if name == 'scripts/install.py' else name):
+             install.plain_path(source / name) for name in SOURCE_FILES}
+    if any(not path.is_file() for path in files.values()):
+        raise install.InstallerError('distribution setup inputs must be regular files')
+    source_hashes = {name: install.fingerprint(path) for name, path in files.items()}
     files.update({'release/' + name: release / name for name in install.ARTIFACTS | {'release.json'}})
     if sum(path.stat().st_size for path in files.values()) > MAX_BYTES:
         raise install.InstallerError('release exceeds distribution size limit')
@@ -44,6 +53,8 @@ def bundle(release, revision, output):
                     archive.addfile(member, io.BytesIO(data))
         # Revalidate source after packaging so ordinary concurrent drift cannot be published.
         install.verify_release(release, revision)
+        if any(install.fingerprint(files[name]) != digest for name, digest in source_hashes.items()):
+            raise install.InstallerError('distribution setup inputs changed during packaging')
         digest = install.fingerprint(output)
         checksum.write_text(digest + '  ' + output.name + '\n')
         return {'source_commit': revision, 'sha256': digest, 'bytes': output.stat().st_size,

@@ -61,6 +61,16 @@ logs, and report local/simulated/live evidence separately.
 
 ## Installation
 
+For testing on an existing OpenClaw **2026.10.7** host, download a reviewed
+[test prerelease](https://github.com/gdochadipa/ciel/releases), verify its checksum,
+and follow the bundled `SETUP.md`. The download targets Ubuntu 24.04 x86_64
+(glibc 2.39); no Rust/Bun build or repository clone is needed on the VPS.
+The extracted directory contains `install.py`, `SETUP.md`, `skills/ciel/` and
+the inactive `release/` tree. Start with the bounded setup profile to test owner
+registration/approval without Google credentials or provider access. Existing
+different-revision installations need the explicit preservation procedure in
+`SETUP.md`; the installer does not automatically replace them.
+
 The installer stages a commit-bound native release, verifies its hashes and installs
 inactive files. These are separate steps; none starts services, registers/activates
 plugins, writes live Google data or changes production qualification flags.
@@ -93,8 +103,10 @@ root exercise. Existing config/state is preserved; conflicting releases, units a
 unsafe paths fail closed. The release contains Core, the three-file SDK plugin
 archive (36 declared tools in the current source), MIT license, preflight/backup
 utilities, inactive templates, this README as
-INSTALLATION.md and a commit/hash receipt. The standalone installer shipped in a release
-supports verify/install-files without a source checkout.
+INSTALLATION.md and a commit/hash receipt. The downloadable archive adds the
+standalone installer, setup guide and Ciel skill beside `release/`; its SHA256
+covers them together. The standalone installer supports verify/install-files/setup
+without a source checkout. Keep the extracted archive for the setup commands.
 
 File installation does not create service users, provision private config, reload
 systemd, start Core or register the plugin. Active setup and qualification require
@@ -121,7 +133,8 @@ The permission menu reuses saved per-resource read/read-write choices, records
 source activation requests separately, and reports safe provider diagnostics.
 Protected read admission can explicitly adopt setup history and retain budget
 accounting; desired additions remain separate from admitted access. Production
-write activation remains pending. Managed read checks share the existing budget;
+write activation requires the separate protected workspace profile, disposable
+tests and owner acknowledgement. Managed read checks share the existing budget;
 successful-test owner acknowledgement is retained across restarts and gates the
 first ordinary read. Package verification does not prove live
 owner approval, Google access or source activation.

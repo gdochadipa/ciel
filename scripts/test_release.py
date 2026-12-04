@@ -61,6 +61,10 @@ class ReleaseCLI(unittest.TestCase):
         self.assertEqual(checksum, hashlib.sha256(self.archive.read_bytes()).hexdigest())
         with tarfile.open(self.archive) as tar:
             self.assertTrue(all(m.isfile() for m in tar.getmembers()))
+            prefix = 'ciel-' + REVISION + '/'
+            self.assertEqual(set(tar.getnames()),
+                             {prefix + name for name in ('install.py', 'SETUP.md', 'skills/ciel/SKILL.md')}
+                             | {prefix + 'release/' + name for name in install.ARTIFACTS | {'release.json'}})
             for member in tar.getmembers():
                 relative = Path(member.name)
                 self.assertFalse(relative.is_absolute())
@@ -75,6 +79,9 @@ class ReleaseCLI(unittest.TestCase):
                                   capture_output=True, text=True)
         self.assertEqual(verified.returncode, 0, verified.stderr)
         self.assertFalse((downloaded / '.git').exists())
+        self.assertEqual((downloaded / 'SETUP.md').read_bytes(), (ROOT / 'SETUP.md').read_bytes())
+        self.assertEqual((downloaded / 'skills/ciel/SKILL.md').read_bytes(),
+                         (ROOT / 'skills/ciel/SKILL.md').read_bytes())
         original = self.archive.read_bytes()
         self.assertNotEqual(self.bundle().returncode, 0)
         self.assertEqual(self.archive.read_bytes(), original)

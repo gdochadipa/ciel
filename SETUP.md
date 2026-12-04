@@ -14,11 +14,29 @@ The product and optional skill are called **Ciel**. The current plugin ID is
 
 ## Let your existing OpenClaw agent perform setup
 
-Install/update the `ciel` skill for the WhatsApp owner agent using
-[step 7](#7-install-the-ciel-usage-skill). The current source adds three bounded
-native setup tools; older 26/33-tool packages do not contain them. Build and verify
-a new release before using the bootstrap below. Installing instructions alone
-cannot activate runtime capabilities.
+Use the test prerelease for **Ubuntu 24.04 x86_64 / glibc 2.39** with your existing
+**OpenClaw 2026.10.7** installation. It includes the Core/plugin, this guide and
+the Ciel skill; the VPS needs no repository clone, Rust or Bun build.
+
+For an initial setup test:
+
+1. Keep a private backup and select the existing owner agent with
+   `openclaw agents list --bindings`. It needs one unambiguous direct owner route;
+   other configured channels can be used as well as WhatsApp.
+2. Follow [download and file installation](#2-download-verify-and-install-the-core-files).
+   An older Ciel installation needs [preservation first](#existing-installations).
+3. From the extracted `ciel-COMMIT` directory, install the bundled skill for that
+   agent, then run the bounded bootstrap below. Choose `--activate-setup` only
+   when ready to start the setup test.
+4. Ask that agent for the Ciel status menu and register one test resource. Check
+   the exact native approval prompt, denial and allow-once path on your channel.
+   Confirm the observed result back to the agent. Registration is tested here;
+   Google connectivity and editing need their separate qualification steps.
+
+The current package declares 36 tools, including three bounded setup tools;
+older 26/33-tool packages do not contain them. Installing the skill alone cannot
+activate runtime capabilities. For skill updates and visibility troubleshooting,
+see [step 7](#7-install-the-ciel-usage-skill).
 
 ### Bounded native setup
 
@@ -34,13 +52,20 @@ command argument.
 
 ```bash
 ciel_agent='YOUR_EXISTING_AGENT_ID'
+openclaw skills install ./skills/ciel --agent "$ciel_agent"
+openclaw skills info ciel --agent "$ciel_agent" --json
 ciel_commit="$(python3 -c 'import json; print(json.load(open("/opt/secretary/release.json"))["source_commit"])')"
-sudo python3 ./scripts/install.py setup \
+sudo python3 ./install.py setup \
   --release /opt/secretary --revision "$ciel_commit" \
   --openclaw-user "$USER" --agent "$ciel_agent" \
   --openclaw-bin "$(command -v openclaw)" --node-bin "$(command -v node)" \
   --activate-setup
 ```
+
+Run these commands from the extracted download, as the existing OpenClaw OS user.
+For a reviewed source checkout, the corresponding installer path is
+`./scripts/install.py`. If the selected agent already has a `ciel` skill, inspect
+its path and preserve local changes before intentionally updating with `--force`.
 
 Omit `--activate-setup` to prepare disabled configuration only. The flag explicitly
 starts the zero-provider setup profile and requests plugin enablement; it does not
@@ -281,7 +306,7 @@ Review the local-source and capability consent presented by OpenClaw. Do not use
 keeps an explicit disabled marker until separately enabled.
 
 Expected: the installed archive and manifest are present, `enabled: false`,
-`activated: false`, and a disabled status. Current source declares **33 tools**;
+`activated: false`, and a disabled status. Current source declares **36 tools**;
 declared/accepted contracts are not evidence that those tools are running.
 
 ## 4. Prepare the Core account and Google credential
@@ -485,13 +510,12 @@ The skill teaches the model how to select registered resources, cite partial
 reads, use the enabled approval workflow and handle uncertain outcomes. It does
 not install Core, enable tools, create credentials or grant access.
 
-The skill is a separate source file, not part of the plugin's three-file runtime
-archive. First select the existing agent that receives the intended owner's
-WhatsApp messages:
+The skill is separate from the plugin's three-file runtime archive, and is bundled
+beside `release/` in new downloads. First select the existing owner agent:
 
 ```bash
 openclaw agents list --bindings
-export CIEL_AGENT=REPLACE_WITH_YOUR_WHATSAPP_AGENT_ID
+export CIEL_AGENT=REPLACE_WITH_YOUR_OWNER_AGENT_ID
 ```
 
 An exact peer binding takes priority over a catch-all/default route. Select the
@@ -499,12 +523,10 @@ owner's existing agent; keep the routing and other agents unchanged. Multi-agent
 hosts require `--agent` for skill commands even when a default agent exists.
 Keep phone numbers and binding details private when asking for help.
 
-From a reviewed repository checkout that contains `skills/ciel/SKILL.md`, run as
-the OpenClaw user:
+From the extracted, checksum-verified download, run as the OpenClaw user:
 
 ```bash
-export CIEL_SOURCE=/absolute/path/to/reviewed/ciel-checkout
-openclaw skills install "$CIEL_SOURCE/skills/ciel" --agent "$CIEL_AGENT"
+openclaw skills install ./skills/ciel --agent "$CIEL_AGENT"
 openclaw skills info ciel --agent "$CIEL_AGENT" --json
 openclaw skills check --agent "$CIEL_AGENT"
 ```
@@ -515,7 +537,7 @@ source, add `--force` to the selected `skills install` command. An unchanged ski
 does not need reinstalling. Skill replacement does not change Core permissions
 or satisfy host qualification.
 
-For a download-only host, fetch just that skill from a reviewed full source
+For an older download without a bundled skill, fetch just that skill from a reviewed full source
 commit **containing the skill**, then install the local directory:
 
 ```bash
