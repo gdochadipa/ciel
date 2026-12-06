@@ -1,8 +1,9 @@
 import type {OpenClawPluginToolContext} from 'openclaw/plugin-sdk/plugin-entry';
 
 type Conversation = {agentId?:string;sessionKey?:string;sessionId?:string};
-type Requester = Conversation & {requester?:{senderId?:string;senderIsOwner?:boolean};abortSignal?:AbortSignal};
-type Invocation = OpenClawPluginToolContext<2>;
+type Requester = Conversation & {runId?:string;requester?:{senderId?:string;senderIsOwner?:boolean};abortSignal?:AbortSignal};
+// Newer hosts correlate rebuilt catalogues by run; older hosts omit this field.
+type Invocation = OpenClawPluginToolContext<2> & {runId?:string};
 type Binding = {tool:string;context:Invocation};
 const MAX_BINDINGS=64;
 function fail(code:string):never {throw new Error(code);}
@@ -47,16 +48,24 @@ export class NativeApprovalAuthority {
 
  capture(tool:string,request:Requester):Invocation {
   if(!complete(request) || request.abortSignal===undefined)fail('NATIVE_AUTHORITY_REQUIRED');
+  if(request.runId!==undefined && (typeof request.runId!=='string'||request.runId.length===0||request.runId.length>512))fail('NATIVE_AUTHORITY_REQUIRED');
   this.bindings=this.bindings.filter(binding=>current(binding.context));
-  const [binding,...remaining]=this.bindings.filter(binding=>binding.tool===tool && sameConversation(binding.context,request));
-  if(binding===undefined || remaining.length!==0)fail('NATIVE_AUTHORITY_UNAVAILABLE');
+  const matches=this.bindings.filter(binding=>binding.tool===tool && sameConversation(binding.context,request) && (request.runId===undefined || binding.context.runId===undefined || binding.context.runId===request.runId));
+  const [binding,...remaining]=matches;
+  if(binding===undefined)fail('NATIVE_AUTHORITY_UNAVAILABLE');
+  if(remaining.length!==0 && (request.runId===undefined || matches.some(other=>other.context.runId!==request.runId || other.context.requesterSenderId!==binding.context.requesterSenderId)))fail('NATIVE_AUTHORITY_UNAVAILABLE');
   const context=bindNativeInvocation(binding.context,request.abortSignal);
   const senderId=request.requester?.senderId;
   const senderIsOwner=request.requester?.senderIsOwner;
-  const assertion=context.assertInvocationCurrent;
-  return {...context,get senderIsOwner(){return context.senderIsOwner;},assertInvocationCurrent(){
-   assertion();
-   if(context.senderIsOwner!==true || senderIsOwner!==true || senderId!==context.requesterSenderId)fail('OWNER_REQUIRED');
+  // A run id only selects host closures. Keep every selected closure as an
+  // intersection of authority: rebuilding cannot replace or revive a prompt's
+  // captured invocation, and correlation without live owner authority grants nothing.
+  const contexts=[context,...remaining.map(other=>bindNativeInvocation(other.context,request.abortSignal))];
+  return {...context,get senderIsOwner(){return contexts.every(candidate=>candidate.senderIsOwner===true);},assertInvocationCurrent(){
+   for(const candidate of contexts){
+    candidate.assertInvocationCurrent();
+    if(candidate.senderIsOwner!==true || senderIsOwner!==true || senderId!==candidate.requesterSenderId)fail('OWNER_REQUIRED');
+   }
   }};
  }
 }

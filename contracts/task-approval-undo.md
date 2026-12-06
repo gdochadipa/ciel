@@ -205,10 +205,17 @@ qualification remain separate work.
 Runtime factories now register explicit version-2 descriptors while retaining
 the SDK authoring metadata and existing tool schemas. Each execution captures
 the host assertion, preserves its live owner getter and checks the tool's abort
-signal. The native approval hook resolves exactly one live factory binding by
+signal. The native approval hook resolves live factory authority by
 tool/agent/session key/incarnation, checks the trusted hook requester and captures
-its abort signal. Missing fields, multiple live candidates or capacity exhaustion
-deny approval. The lookup holds at most 64 live bindings per API, grants nothing
+its abort signal. When the host supplies a run ID, explicitly different runs are
+excluded. Rebuilt factories can share a lookup only when every candidate has the
+hook's exact run ID and the same requester; captured callbacks retain and recheck
+all selected guards, so no surviving or later factory can revive a revoked callback.
+Run IDs are correlation only and never replace host invocation/owner checks.
+Legacy singleton lookup remains available when factory run IDs are absent;
+multiple candidates without complete run correlation remain ambiguous. Missing
+fields, ambiguous candidates or capacity exhaustion deny approval.
+The lookup holds at most 64 live bindings per API, grants nothing
 and does not expire durable task permission on a timer. A retained callback keeps
 its original assertion; reassembling tools or changing model input cannot replace it.
 

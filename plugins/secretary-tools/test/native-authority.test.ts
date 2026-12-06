@@ -3,12 +3,12 @@ import type {OpenClawPluginToolContext} from 'openclaw/plugin-sdk/plugin-entry';
 import {bindNativeInvocation,NativeApprovalAuthority} from '../src/native-authority';
 import {createSecretary} from '../src/bridge';
 
-function host(sessionId='incarnation'): {context:OpenClawPluginToolContext<2>;revoke:()=>void;disown:()=>void} {
+function host(sessionId='incarnation',runId?:string): {context:OpenClawPluginToolContext<2> & {runId?:string};revoke:()=>void;disown:()=>void} {
  let active=true,owner=true;
- return {context:{agentId:'agent',sessionKey:'agent:owner',sessionId,requesterSenderId:'owner',get senderIsOwner(){return owner;},assertInvocationCurrent(){if(!active)throw Error('INVOCATION_EXPIRED');}},revoke(){active=false;},disown(){owner=false;}};
+ return {context:{agentId:'agent',sessionKey:'agent:owner',sessionId,runId,requesterSenderId:'owner',get senderIsOwner(){return owner;},assertInvocationCurrent(){if(!active)throw Error('INVOCATION_EXPIRED');}},revoke(){active=false;},disown(){owner=false;}};
 }
-function request(sessionId='incarnation') {
- return {agentId:'agent',sessionKey:'agent:owner',sessionId,requester:{senderId:'owner',senderIsOwner:true},abortSignal:new AbortController().signal};
+function request(sessionId='incarnation',runId?:string) {
+ return {agentId:'agent',sessionKey:'agent:owner',sessionId,runId,requester:{senderId:'owner',senderIsOwner:true},abortSignal:new AbortController().signal};
 }
 
 test('native context requires a host closure and preserves its live owner getter',()=>{
@@ -54,6 +54,53 @@ test('ambiguous live factories fail closed while exact repeated registration is 
  registry.remember('docs_apply',second.context);
  expect(()=>registry.capture('docs_apply',request())).toThrow('NATIVE_AUTHORITY_UNAVAILABLE');
  first.revoke();registry.capture('docs_apply',request()).assertInvocationCurrent();
+});
+
+test('reissued factories in the same host run preserve every captured authority fence',()=>{
+ const registry=new NativeApprovalAuthority(),first=host('incarnation','run'),second=host('incarnation','run');
+ registry.remember('docs_apply',first.context);registry.remember('docs_apply',second.context);
+ const captured=registry.capture('docs_apply',request('incarnation','run'));
+ captured.assertInvocationCurrent();second.revoke();
+ expect(()=>captured.assertInvocationCurrent()).toThrow('INVOCATION_EXPIRED');
+ // A surviving factory cannot revive the authority already captured for a prompt.
+ registry.capture('docs_apply',request('incarnation','run')).assertInvocationCurrent();
+ expect(()=>captured.assertInvocationCurrent()).toThrow('INVOCATION_EXPIRED');
+});
+
+test('run correlation cannot borrow another run or accept conflicting requester identities',()=>{
+ const registry=new NativeApprovalAuthority(),first=host('incarnation','first'),second=host('incarnation','second');
+ registry.remember('docs_apply',first.context);registry.remember('docs_apply',second.context);
+ const captured=registry.capture('docs_apply',request('incarnation','first'));
+ captured.assertInvocationCurrent();
+ expect(()=>registry.capture('docs_apply',request())).toThrow('NATIVE_AUTHORITY_UNAVAILABLE');
+ expect(()=>registry.capture('docs_apply',request('incarnation','missing'))).toThrow('NATIVE_AUTHORITY_UNAVAILABLE');
+ first.revoke();expect(()=>captured.assertInvocationCurrent()).toThrow('INVOCATION_EXPIRED');
+ expect(()=>registry.capture('docs_apply',request('incarnation','first'))).toThrow('NATIVE_AUTHORITY_UNAVAILABLE');
+ registry.capture('docs_apply',request('incarnation','second')).assertInvocationCurrent();
+ const conflict=new NativeApprovalAuthority();
+ conflict.remember('docs_apply',host('incarnation','same').context);
+ conflict.remember('docs_apply',{...host('incarnation','same').context,requesterSenderId:'other'});
+ expect(()=>conflict.capture('docs_apply',request('incarnation','same'))).toThrow('NATIVE_AUTHORITY_UNAVAILABLE');
+});
+
+test('same-run reissued factories still fence cancellation and owner loss',()=>{
+ const registry=new NativeApprovalAuthority(),first=host('incarnation','run'),second=host('incarnation','run');
+ registry.remember('docs_apply',first.context);registry.remember('docs_apply',second.context);
+ const signal=new AbortController(),cancelled=registry.capture('docs_apply',{...request('incarnation','run'),abortSignal:signal.signal});
+ signal.abort();expect(()=>cancelled.assertInvocationCurrent()).toThrow('INVOCATION_EXPIRED');
+ const captured=registry.capture('docs_apply',request('incarnation','run'));second.disown();
+ expect(captured.senderIsOwner).toBe(false);
+ expect(()=>captured.assertInvocationCurrent()).toThrow('OWNER_REQUIRED');
+});
+
+test('run correlation retains legacy singleton behavior without merging missing run ids',()=>{
+ const registry=new NativeApprovalAuthority(),legacy=host();registry.remember('docs_apply',legacy.context);
+ registry.capture('docs_apply',request('incarnation','new-host-run')).assertInvocationCurrent();
+ for(const runId of ['', 'x'.repeat(513)]){
+  expect(()=>registry.capture('docs_apply',request('incarnation',runId))).toThrow('NATIVE_AUTHORITY_REQUIRED');
+ }
+ registry.remember('docs_apply',host('incarnation','new-host-run').context);
+ expect(()=>registry.capture('docs_apply',request('incarnation','new-host-run'))).toThrow('NATIVE_AUTHORITY_UNAVAILABLE');
 });
 
 test('reset never transfers a retained callback to a new incarnation',()=>{
