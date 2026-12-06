@@ -65,6 +65,26 @@ function fixture(pluginSettings={}){
 function find(tools,name){const tool=tools.find(tool=>tool.name===name);assert(tool,`Missing ${name}`);return tool;}
 function deferred(){let resolve;const promise=new Promise(done=>{resolve=done;});return {promise,resolve};}
 
+test('rebuilt native catalogues in one run can prepare approval without replacing captured fences',async()=>{
+ const f=fixture(),original=globalThis.fetch,paths=[];let firstCurrent=true;
+ globalThis.fetch=async(input,init)=>{
+  const request=new Request(input,init);paths.push(new URL(request.url).pathname);
+  return Response.json({ok:true,data:{...await request.json(),resource_kind:'sheets_grid',actor:'owner',preview_digest:'synthetic-digest',expires_at:'2099-01-01T00:00:00Z',state:'previewed'}});
+ };
+ try{
+  f.context.runId='synthetic-run';
+  const tools=f.resolve(()=>{if(!firstCurrent)throw Error('INVOCATION_EXPIRED');});
+  f.resolve(()=>{});
+  await find(tools,'sheets_preview_change').execute('preview',{operation_id:'op',spreadsheet:'sheet',view:'grid',action:'update',fields:{range:'A1:A1',values:[['new']]}});
+  const hook=f.builder.registry.typedHooks.find(hook=>hook.hookName==='before_tool_call');assert(hook);
+  const decision=await hook.handler({toolName:'sheets_update',params:{operation_id:'op'}},{...f.context,toolName:'sheets_update',abortSignal:new AbortController().signal,requester:{senderId:'owner',senderIsOwner:true}});
+  assert(decision.requireApproval,JSON.stringify(decision));
+  firstCurrent=false;
+  await assert.rejects(decision.requireApproval.onResolution('allow-once'),/INVOCATION_EXPIRED/);
+  assert.deepEqual(paths,['/v1/tools/sheets_preview_change']);
+ }finally{globalThis.fetch=original;f.close();}
+});
+
 test('actual Gateway new/reset session-end emitter revokes the exact old factory and leaves its successor current',async()=>{
  for(const reason of ['new','reset']){
   const f=fixture(),original=globalThis.fetch,observed=deferred();let sends=0;

@@ -58,7 +58,7 @@ test('managed readonly profile retains business factories and scopes setup to th
  assert.equal((await tool.execute('test',{},new AbortController().signal)).details.error.code,'SETUP_PRIVATE_APPROVAL_ROUTE_REQUIRED');
 });
 
-async function connectionFixture(activation,permissions) {
+async function connectionFixture(activation,permissions,rebuild=false) {
  const writeMode=activation?.startsWith('write_')===true;
  const grid=activation?.startsWith('grid_')===true;
  const activationTarget=grid?{kind:'spreadsheet',alias:'budget',view:'overview'}:{kind:'document',alias:'notes'};
@@ -70,8 +70,8 @@ async function connectionFixture(activation,permissions) {
  const checkId=randomUUID(),generation=randomUUID(),events=[],hooks=acceptanceHooks(),tools=new Map();
  const pluginConfig={owner:'owner',readOnlyRuntime:!writeMode,...(writeMode?{workspaceWriteRuntime:true}:{}),setupManagementEnabled:true,setupAgentId:'selected',setupChannel:'telegram',setupKeyFile:keyFile};
  const config={plugins:{entries:{'secretary-tools':{enabled:true,config:pluginConfig}}},approvals:{plugin:{enabled:true,mode:'targets',agentFilter:['selected'],targets:[{channel:'telegram',to:'owner'}]}}};
- const context={agentId:'selected',workspaceDir:workspace,sessionKey:'private-owner',sessionId:'incarnation',requesterSenderId:'owner',senderIsOwner:true,getRuntimeConfig(){return config;},assertInvocationCurrent(){}};
- entry.register({pluginConfig,runtime:{gateway:{}},on:hooks.on,registerTool(factory,options){tools.set(options.name,factory.create(context));}});
+ const context={agentId:'selected',workspaceDir:workspace,sessionKey:'private-owner',sessionId:'incarnation',...(rebuild?{runId:'synthetic-run'}:{}),requesterSenderId:'owner',senderIsOwner:true,getRuntimeConfig(){return config;},assertInvocationCurrent(){}};
+ entry.register({pluginConfig,runtime:{gateway:{}},on:hooks.on,registerTool(factory,options){tools.set(options.name,factory.create(context));if(rebuild)tools.set(options.name,factory.create(context));}});
  const abort=new AbortController(),originalFetch=globalThis.fetch;
  const before={check_id:checkId,target:{resource:{kind:'document',alias:'notes'},physical_id:'synthetic-doc',definition:'a'.repeat(64)},checked_at:Math.floor(Date.now()/1000),read_test:'passed',write_test:'not_checked',source_fingerprint:'b'.repeat(64),error_code:null,owner_confirmation:'pending',confirmation_operation_id:null};
  let preview,stop=false,approve,started;
@@ -133,8 +133,8 @@ test('built SDK connection check emits only budget-settled text and preserves si
  } finally {await f.close();}
 });
 
-test('built SDK confirmation names the read receipt and waits for its exact approval ACK',async()=>{
- const f=await connectionFixture();try {
+for(const rebuild of [false,true])test(`built SDK ${rebuild?'rebuilt catalogue':'single catalogue'} confirmation waits for its exact approval ACK`,async()=>{
+ const f=await connectionFixture(undefined,undefined,rebuild);try {
   const result=await f.run('ciel_setup_preview',{confirm_check:f.checkId});
   assert.equal(result.details.ok,true,JSON.stringify(result.details));
   const params={operation_id:result.details.data.operation_id};

@@ -45,10 +45,14 @@ preserves the host's live owner predicate; tool cancellation also invalidates it
 execution guard. Before dispatching each Core request, the bridge rechecks that
 guard after request encoding, without an intervening await.
 
-Approval callbacks additionally require one matching live factory for the exact
-tool, agent, session key and session incarnation, plus the hook's trusted owner
-and cancellation signal. Missing, ambiguous, stale or mismatched bindings block
-approval. The bounded lookup retains at most 64 live factory bindings per host
+Approval callbacks additionally require matching live factory authority for the
+exact tool, agent, session key and session incarnation, plus the hook's trusted
+owner and cancellation signal. A host-supplied run ID narrows the lookup when
+available. Rebuilt factories may share a lookup only when all have that same
+run ID and requester; the callback retains and rechecks every selected guard.
+The run ID is correlation, never authority. Older hosts retain singleton lookup;
+missing run IDs cannot merge multiple factories. Missing, ambiguous, stale or
+mismatched bindings block approval. The lookup retains at most 64 live bindings per host
 API; it refuses additional bindings rather than evicting live authority. Retained
 callbacks keep their original guard and cannot borrow a later invocation. These
 bindings carry no task grant and impose no task countdown. New native invocations
