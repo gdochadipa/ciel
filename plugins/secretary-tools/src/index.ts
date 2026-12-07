@@ -5,7 +5,7 @@ import {Type} from 'typebox';
 import {bindNativeInvocation,NativeApprovalAuthority} from './native-authority.js';
 import {bindNativeSessionInvocation,registerNativeSessionLifecycle} from './native-lifecycle.js';
 import {executeWithSummaryMemory} from './summary-memory.js';
-import {createSecretary, secretaryModelText, reminderTools, secretaryToolNames, commitTools, type Options} from './bridge.js';
+import {createSecretary, secretaryModelText, isReadTool, reminderTools, secretaryToolNames, commitTools, type Options} from './bridge.js';
 import {taskToolNames,taskToolSchemas,taskToolDescriptions,isTaskTool,isTaskApprovalTool,taskToolInput} from './task-tool-specs.js';
 import {registerNativeTaskLifecycle} from './task-lifecycle.js';
 import {taskToolClient,TaskToolApprovals,executeTaskTool} from './task-tools.js';
@@ -71,8 +71,8 @@ function bridgeFor(api:OpenClawPluginApi) {
  if(!bridge) {
   const config=api.pluginConfig??{};
   if(config.readOnlyRuntime===true && config.summaryMemoryEnabled===true)throw new Error('READONLY_MEMORY_DISABLED');
-  const readOnly=config.readOnlyRuntime===true;
-  const options:Options={coreUrl:typeof config.coreUrl==='string'?config.coreUrl:undefined,owner:typeof config.owner==='string'?config.owner:'',coreToken:process.env.SECRETARY_CORE_TOKEN??'',approvalToken:readOnly?undefined:process.env.SECRETARY_APPROVAL_TOKEN,approvalTransportQualified:config.approvalTransportQualified===true,schedulerQualified:config.schedulerQualified===true,gateway:readOnly?undefined:api.runtime.gateway,readOnlyRuntime:readOnly};
+  const readOnly=config.readOnlyRuntime===true,workspace=config.workspaceWriteRuntime===true;
+  const options:Options={coreUrl:typeof config.coreUrl==='string'?config.coreUrl:undefined,owner:typeof config.owner==='string'?config.owner:'',coreToken:process.env.SECRETARY_CORE_TOKEN??'',approvalToken:readOnly||workspace?undefined:process.env.SECRETARY_APPROVAL_TOKEN,approvalTransportQualified:config.approvalTransportQualified===true,schedulerQualified:config.schedulerQualified===true,gateway:readOnly?undefined:api.runtime.gateway,readOnlyRuntime:readOnly,workspaceWriteRuntime:workspace};
   bridge=createSecretary(options);bridges.set(api,bridge);
  }
  return bridge;
@@ -126,7 +126,7 @@ function createTool(api:OpenClawPluginApi,context:OpenClawPluginToolContext,name
      const content:Array<{type:'text';text:string}>=text?[{type:'text',text}]:[];
      if(result.memory)content.push({type:'text',text:JSON.stringify({summary_memory:result.memory})});
      return {content,details:result.value};
-    } catch(error) {const code=error instanceof Error && /^[A-Z_]+$/.test(error.message)?error.message:'SECRETARY_UNAVAILABLE';return {content:api.pluginConfig?.readOnlyRuntime===true?[]:[{type:'text',text:JSON.stringify({ok:false,error:{code}})}],details:{ok:false,error:{code}}};}
+    } catch(error) {const code=error instanceof Error && /^[A-Z_]+$/.test(error.message)?error.message:'SECRETARY_UNAVAILABLE';const budgeted=api.pluginConfig?.readOnlyRuntime===true||(api.pluginConfig?.workspaceWriteRuntime===true&&isReadTool(name));return {content:budgeted?[]:[{type:'text',text:JSON.stringify({ok:false,error:{code}})}],details:{ok:false,error:{code}}};}
    }
  };
 }

@@ -66,13 +66,20 @@ function checkTarget(value:unknown):SetupActivationResource {
  keys(target,['kind','alias','view']);
  return {kind:'spreadsheet',alias,...(target.view===undefined?{}:{view:name(target.view)})};
 }
+function compatibleTransports(config:Record<string,unknown>,workspace:boolean):boolean {
+ const taskFlags=[config.taskToolsEnabled,config.taskTransportQualified,config.approvalTransportQualified];
+ // Setup may coexist with qualified native tasks, but partial qualification
+ // cannot become an alternate approval path. Core still admits each effect.
+ return (taskFlags.every(flag=>flag===undefined||flag===false)||(workspace&&taskFlags.every(flag=>flag===true)))&&
+  [config.schedulerQualified,config.summaryMemoryEnabled].every(flag=>flag===undefined||flag===false);
+}
 /** Validate configuration before reading a key or dispatching a setup command. */
 export function setupToolClient(api:OpenClawPluginApi,context:OpenClawPluginToolContext,signal:AbortSignal|undefined):SetupClient {
  const c=api.pluginConfig??{};
  const setupOnly=c.setupOnly===true,management=c.setupManagementEnabled===true,workspace=c.workspaceWriteRuntime===true;
  if(!setupOnly&&!management)fail('SETUP_DISABLED');
  if((setupOnly&&management)||(management&&((c.readOnlyRuntime===true)===workspace))||(setupOnly&&(workspace||(c.readOnlyRuntime!==undefined&&c.readOnlyRuntime!==false))))fail('SETUP_INCOMPATIBLE_PROFILE');
- if([...(workspace?[]:[c.taskToolsEnabled,c.taskTransportQualified]),c.approvalTransportQualified,c.schedulerQualified,c.summaryMemoryEnabled].some(flag=>flag!==undefined&&flag!==false))fail('SETUP_INCOMPATIBLE_PROFILE');
+ if(!compatibleTransports(c,workspace))fail('SETUP_INCOMPATIBLE_PROFILE');
  if(typeof c.owner!=='string'||typeof c.setupAgentId!=='string'||typeof c.setupKeyFile!=='string')fail('SETUP_CONFIGURATION_REQUIRED');
  const owner=c.owner,agent=c.setupAgentId,keyFile=c.setupKeyFile,coreUrl=c.coreUrl,channel=c.setupChannel??'whatsapp';
  if(typeof channel!=='string'||!/^[a-z][a-z0-9_-]{0,63}$/u.test(channel))fail('SETUP_PRIVATE_APPROVAL_ROUTE_REQUIRED');
@@ -83,7 +90,7 @@ export function setupToolClient(api:OpenClawPluginApi,context:OpenClawPluginTool
   const root=object(context.getRuntimeConfig()),plugins=object(root.plugins),entry=object(object(plugins.entries)['secretary-tools']),live=object(entry.config);
   if(plugins.enabled===false||(Array.isArray(plugins.deny)&&plugins.deny.includes('secretary-tools'))||(Array.isArray(plugins.allow)&&!plugins.allow.includes('secretary-tools')))fail('SETUP_CONFIGURATION_CHANGED');
   if(entry.enabled!==true||(live.setupOnly===true)!==setupOnly||(live.setupManagementEnabled===true)!==management||live.owner!==owner||live.setupAgentId!==agent||live.setupKeyFile!==keyFile||(live.coreUrl??'http://127.0.0.1:8787')!==(coreUrl??'http://127.0.0.1:8787')||(live.setupChannel??'whatsapp')!==channel)fail('SETUP_CONFIGURATION_CHANGED');
-  if((live.workspaceWriteRuntime===true)!==workspace||(management&&((live.readOnlyRuntime===true)===workspace))||(setupOnly&&live.readOnlyRuntime!==undefined&&live.readOnlyRuntime!==false)||[...(workspace?[]:['taskToolsEnabled','taskTransportQualified']),'approvalTransportQualified','schedulerQualified','summaryMemoryEnabled'].some(key=>live[key]!==undefined&&live[key]!==false))fail('SETUP_INCOMPATIBLE_PROFILE');
+  if((live.workspaceWriteRuntime===true)!==workspace||(management&&((live.readOnlyRuntime===true)===workspace))||(setupOnly&&live.readOnlyRuntime!==undefined&&live.readOnlyRuntime!==false)||!compatibleTransports(live,workspace))fail('SETUP_INCOMPATIBLE_PROFILE');
   const route=object(object(root.approvals).plugin);
   if(route.enabled!==true||route.mode!=='targets'||!Array.isArray(route.agentFilter)||route.agentFilter.length!==1||route.agentFilter[0]!==agent||!Array.isArray(route.targets)||route.targets.length!==1)fail('SETUP_PRIVATE_APPROVAL_ROUTE_REQUIRED');
   const target=object(route.targets[0]);
