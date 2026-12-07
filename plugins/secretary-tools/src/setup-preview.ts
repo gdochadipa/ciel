@@ -5,7 +5,9 @@ function fail():never {throw new Error('SETUP_INVALID_RESPONSE');}
 function object(value:unknown):Record<string,unknown> {if(!setupRecord(value))fail();return value;}
 function keyed(value:unknown,key:string):Record<string,unknown> {
  if(!Array.isArray(value)||value.length>1024)fail();const result:Record<string,unknown>=Object.create(null);
- for(const row of value){const item=object(row);const name=item[key];if(typeof name!=='string'||Object.hasOwn(result,name))fail();result[name]=item;}
+ // The map key carries the exact selector. Repeating alias/name in its value
+ // wastes the host's prompt budget; renames still appear as removal + addition.
+ for(const row of value){const {[key]:name,...fields}=object(row);if(typeof name!=='string'||Object.hasOwn(result,name))fail();result[name]=fields;}
  return result;
 }
 function registry(value:unknown):Record<string,unknown> {

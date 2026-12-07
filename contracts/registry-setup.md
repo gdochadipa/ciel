@@ -61,7 +61,10 @@ under protected ancestors; credentials are never sourced from workspace.env.
 
 The native hook fetches/captures the original complete Core preview. Its prompt
 contains the exact changed resource fields and digest; unchanged registrations
-are omitted and generated version refresh is disclosed. The pinned SDK permits
+are omitted and generated version refresh is disclosed. Resource aliases and
+view names appear as exact map keys rather than repeated fields; renaming one
+still displays removal of the old selector and addition of the new selector.
+Preview data and its digest remain unchanged. The pinned SDK permits
 512 description characters: larger diffs are rejected, never truncated. Only
 allow-once/deny are accepted. Apply waits for the successful exact Core approval
 ACK even if the SDK only notifies resolution. Denial, timeout, cancellation,

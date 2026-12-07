@@ -61,7 +61,8 @@ test('managed readonly profile retains business factories and scopes setup to th
 async function connectionFixture(activation,permissions,rebuild=false) {
  const writeMode=activation?.startsWith('write_')===true;
  const grid=activation?.startsWith('grid_')===true;
- const activationTarget=grid?{kind:'spreadsheet',alias:'budget',view:'overview'}:{kind:'document',alias:'notes'};
+ const namedGrid=activation==='grid_long_names';
+ const activationTarget=grid?{kind:'spreadsheet',alias:namedGrid?'personal_finance':'budget',view:namedGrid?'transaksi':'overview'}:{kind:'document',alias:'notes'};
  const directory=await realpath(await mkdtemp(join(tmpdir(),'ciel-sdk-source-check-')));
  const workspace=join(directory,'workspace'),keyFile=join(directory,'setup.key');
  await mkdir(workspace,{mode:0o700});
@@ -102,8 +103,8 @@ async function connectionFixture(activation,permissions,rebuild=false) {
    data=preview;
   }else if(command.action==='preview_activation'){
    assert.deepEqual(command.resources,[activationTarget]);
-   const view={name:'overview',sheet_id:0,title:'Data',kind:activation==='grid_structured'?'structured_tasks':'grid',range:'A1:D20',headers:{},merges:[],formulas:{},...(activation==='grid_write'?{writable_range:'A2:A2'}:{}),...(activation==='grid_schema'?{write_schema:{fields:{}}}:{})};
-   const after=grid?{version:'v1',documents:[],spreadsheets:[{alias:'budget',id:'x'.repeat(44),readable:true,create_tabs:activation==='grid_tabs',views:[view]}]}:{version:'v1',spreadsheets:[],documents:[{alias:'notes',id:'synthetic-doc',readable:true,writable:activation==='legacy_writable'}]};
+   const view={name:activationTarget.view??'overview',sheet_id:0,title:namedGrid?'Transaksi':'Data',kind:activation==='grid_structured'?'structured_tasks':'grid',range:namedGrid?'A1:G1100':'A1:D20',headers:{},merges:[],formulas:{},...(activation==='grid_write'?{writable_range:'A2:A2'}:{}),...(activation==='grid_schema'?{write_schema:{fields:{}}}:{})};
+   const after=grid?{version:'v1',documents:[],spreadsheets:[{alias:activationTarget.alias,id:'x'.repeat(44),readable:true,create_tabs:activation==='grid_tabs',views:[view]}]}:{version:'v1',spreadsheets:[],documents:[{alias:'notes',id:'synthetic-doc',readable:true,writable:activation==='legacy_writable'}]};
    preview={resource_kind:'registry',action:'request_source_activation',operation_id:command.operation_id,preview_digest:'c'.repeat(64),state:'previewed',expires_at:new Date(Date.now()+60000).toISOString(),before:null,after};
    if(activation!=='legacy_readonly')preview.saved_permissions=permissions===undefined?[{...activationTarget,view:activationTarget.view??null,permission:'read_write'}]:permissions;
    data=preview;
@@ -153,7 +154,7 @@ for(const rebuild of [false,true])test(`built SDK ${rebuild?'rebuilt catalogue':
  } finally {await f.close();}
 });
 
-for(const mode of ['readonly','grid_readonly'])test(`built SDK ${mode} activation explains read-only scope and preserves the approval ACK barrier`,async()=>{
+for(const mode of ['readonly','grid_readonly','grid_long_names'])test(`built SDK ${mode} activation explains read-only scope and preserves the approval ACK barrier`,async()=>{
  const f=await connectionFixture(mode);
  try {
   const result=await f.run('ciel_setup_preview',{activate:[f.activationTarget]});
@@ -164,7 +165,8 @@ for(const mode of ['readonly','grid_readonly'])test(`built SDK ${mode} activatio
   assert.match(hook.requireApproval.description,/Read-only activation/);
   assert.match(hook.requireApproval.description,/saved permissions unchanged/);
   assert.match(hook.requireApproval.description,/writes inactive\/untested/);
-  assert.match(hook.requireApproval.description,mode==='readonly'?/Saved notes: Read and edit\./:/Saved budget\/overview: Read and edit\./);
+  assert.match(hook.requireApproval.description,mode==='readonly'?/Saved notes: Read and edit\./:mode==='grid_long_names'?/Saved personal_finance\/transaksi: Read and edit\./:/Saved budget\/overview: Read and edit\./);
+  if(mode==='grid_long_names')assert(hook.requireApproval.description.includes('A1:G1100'));
   assert(hook.requireApproval.description.includes(mode==='readonly'?'synthetic-doc':'x'.repeat(44)));
   assert(hook.requireApproval.description.length<=512);
   const resolution=hook.requireApproval.onResolution('allow-once');
