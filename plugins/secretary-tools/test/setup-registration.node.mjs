@@ -58,7 +58,7 @@ test('managed readonly profile retains business factories and scopes setup to th
  assert.equal((await tool.execute('test',{},new AbortController().signal)).details.error.code,'SETUP_PRIVATE_APPROVAL_ROUTE_REQUIRED');
 });
 
-async function connectionFixture(activation,permissions,rebuild=false) {
+async function connectionFixture(activation,permissions,rebuild=false,ready=false) {
  const writeMode=activation?.startsWith('write_')===true;
  const grid=activation?.startsWith('grid_')===true;
  const namedGrid=activation==='grid_long_names';
@@ -69,17 +69,31 @@ async function connectionFixture(activation,permissions,rebuild=false) {
  const key='2'.repeat(64);await writeFile(keyFile,key+'\n',{mode:0o600});
  const proof=(...parts)=>{const h=createHmac('sha256',key);for(const part of parts)h.update(part);return h.digest('hex');};
  const checkId=randomUUID(),generation=randomUUID(),events=[],hooks=acceptanceHooks(),tools=new Map();
- const pluginConfig={owner:'owner',readOnlyRuntime:!writeMode,...(writeMode?{workspaceWriteRuntime:true}:{}),setupManagementEnabled:true,setupAgentId:'selected',setupChannel:'telegram',setupKeyFile:keyFile};
+ const pluginConfig={owner:'owner',readOnlyRuntime:!writeMode,...(writeMode?{workspaceWriteRuntime:true}:{}),...(ready?{taskToolsEnabled:true,taskTransportQualified:true,approvalTransportQualified:true}:{}),setupManagementEnabled:true,setupAgentId:'selected',setupChannel:'telegram',setupKeyFile:keyFile};
  const config={plugins:{entries:{'secretary-tools':{enabled:true,config:pluginConfig}}},approvals:{plugin:{enabled:true,mode:'targets',agentFilter:['selected'],targets:[{channel:'telegram',to:'owner'}]}}};
  const context={agentId:'selected',workspaceDir:workspace,sessionKey:'private-owner',sessionId:'incarnation',...(rebuild?{runId:'synthetic-run'}:{}),requesterSenderId:'owner',senderIsOwner:true,getRuntimeConfig(){return config;},assertInvocationCurrent(){}};
  entry.register({pluginConfig,runtime:{gateway:{}},on:hooks.on,registerTool(factory,options){tools.set(options.name,factory.create(context));if(rebuild)tools.set(options.name,factory.create(context));}});
  const abort=new AbortController(),originalFetch=globalThis.fetch;
+ const savedTokens={core:process.env.SECRETARY_CORE_TOKEN,approval:process.env.SECRETARY_APPROVAL_TOKEN};
+ if(ready){process.env.SECRETARY_CORE_TOKEN='synthetic-business';process.env.SECRETARY_APPROVAL_TOKEN='synthetic-native';}
+ const taskId=randomUUID(),reservation=randomUUID(),readText='{"ok":true,"data":{"value":1e+20,"text":"é🙂"}}';
  const before={check_id:checkId,target:{resource:{kind:'document',alias:'notes'},physical_id:'synthetic-doc',definition:'a'.repeat(64)},checked_at:Math.floor(Date.now()/1000),read_test:'passed',write_test:'not_checked',source_fingerprint:'b'.repeat(64),error_code:null,owner_confirmation:'pending',confirmation_operation_id:null};
  let preview,stop=false,approve,started;
  const acknowledgement=new Promise(resolve=>{approve=resolve;});
  const decisionStarted=new Promise(resolve=>{started=resolve;});
  globalThis.fetch=async(input,init)=>{
   const url=new URL(String(input));assert.equal(url.origin,'http://127.0.0.1:8787');
+  if(url.pathname.startsWith('/v1/read-budget/')||url.pathname==='/v1/tools/sheets_list'){
+   events.push(url.pathname);assert.equal(new Headers(init.headers).get('authorization'),'Bearer synthetic-business');
+   if(url.pathname==='/v1/read-budget/reserve')return Response.json(stop?{grant:null,model_text:''}:{grant:{id:reservation,rows:10,output_bytes:4096}});
+   assert.equal(url.pathname,'/v1/tools/sheets_list');assert.equal(new Headers(init.headers).get('x-ciel-read-reservation'),reservation);
+   return Response.json({result:JSON.parse(readText),model_text:readText},{headers:{'content-type':'application/vnd.ciel.read-budget+json','x-ciel-budgeted-result':'v1'}});
+  }
+  if(url.pathname==='/v1/write-tasks/native'){
+   events.push(url.pathname);assert.equal(new Headers(init.headers).get('authorization'),'Bearer synthetic-native');
+   const input=JSON.parse(init.body);assert.equal(input.action,'review');assert.equal(input.task_id,taskId);assert.equal(input.context.agent_id,'selected');
+   return Response.json({ok:true,owner:'owner',data:{task_id:taskId,scope_digest:'d'.repeat(64),grant_revision:0,phase:'proposed',requires_confirmation:true}});
+  }
   if(url.pathname.endsWith('/challenge'))return Response.json({generation,proof:proof('ciel.setup.server.v1\0',generation,'\0','owner','\0','selected')});
   assert.equal(url.pathname,'/v1/setup');assert.equal(typeof init.body,'string');
   assert.equal(new Headers(init.headers).get('x-ciel-setup-proof'),proof('ciel.setup.request.v1\0',init.body));
@@ -117,8 +131,51 @@ async function connectionFixture(activation,permissions,rebuild=false) {
   const body=JSON.stringify({ok:true,data});
   return new Response(body,{headers:{'x-ciel-setup-proof':proof('ciel.setup.response.v1\0',frame.nonce,'\0','200','\0',body)}});
  };
- return {checkId,activationTarget,events,hooks,context,signal:abort.signal,approve,decisionStarted,stop(){stop=true;},run(name,input){return tools.get(name).execute('synthetic',input,abort.signal);},async close(){globalThis.fetch=originalFetch;await rm(directory,{recursive:true,force:true});}};
+ return {checkId,activationTarget,events,hooks,context,config,taskId,readText,signal:abort.signal,approve,decisionStarted,stop(){stop=true;},run(name,input){return tools.get(name).execute('synthetic',input,abort.signal);},async close(){globalThis.fetch=originalFetch;if(ready){for(const [key,value] of [['SECRETARY_CORE_TOKEN',savedTokens.core],['SECRETARY_APPROVAL_TOKEN',savedTokens.approval]]){if(value===undefined)delete process.env[key];else process.env[key]=value;}}await rm(directory,{recursive:true,force:true});}};
 }
+
+test('built SDK ready workspace composes setup approval and qualified native tasks',async()=>{
+ const f=await connectionFixture('write_activation',undefined,false,true);
+ try{
+  const result=await f.run('ciel_setup_preview',{activate_write:{kind:'document',alias:'notes',tab_id:'t.0'}});
+  assert.equal(result.details.ok,true,JSON.stringify(result.details));
+  const params={operation_id:result.details.data.operation_id};
+  const hook=await f.hooks.beforeToolCall({toolName:'ciel_setup_apply',params},{...f.context,abortSignal:f.signal,requester:{senderId:'owner',senderIsOwner:true}});
+  assert(hook.requireApproval,JSON.stringify(hook));
+  const resolution=hook.requireApproval.onResolution('allow-once'),applying=f.run('ciel_setup_apply',params);
+  await f.decisionStarted;assert(!f.events.includes('apply'));f.approve();await resolution;
+  assert.equal((await applying).details.data.state,'applied');
+  const inspected=await f.run('tasks_inspect',{task_id:f.taskId});
+  assert.equal(inspected.details.ok,true,JSON.stringify(inspected.details));
+  assert.equal(inspected.details.data.task_id,f.taskId);
+  assert.deepEqual(f.events,['preview_write_activation','status','decide','apply','/v1/write-tasks/native']);
+ }finally{await f.close();}
+});
+
+test('built SDK ready workspace retains exact budgeted reads and silent exhaustion',async()=>{
+ const f=await connectionFixture('write_activation',undefined,false,true);
+ try{
+  const read=await f.run('sheets_list',{});
+  assert.equal(read.details.ok,true,JSON.stringify(read.details));assert.deepEqual(read.content,[{type:'text',text:f.readText}]);
+  f.stop();assert.deepEqual((await f.run('sheets_list',{})).content,[]);
+  assert.deepEqual(f.events,['/v1/read-budget/reserve','/v1/tools/sheets_list','/v1/read-budget/reserve']);
+ }finally{await f.close();}
+});
+
+test('built SDK ready setup rejects partial qualification and changed live authority',async()=>{
+ const f=await connectionFixture('write_activation',undefined,false,true);
+ try{
+  const live=f.config.plugins.entries['secretary-tools'];
+  for(const flag of ['taskToolsEnabled','taskTransportQualified','approvalTransportQualified']){
+   live.config={...live.config,[flag]:false};
+   assert.equal((await f.run('ciel_setup_status',{})).details.error.code,'SETUP_INCOMPATIBLE_PROFILE');
+   live.config={...live.config,[flag]:true};
+  }
+  live.config={...live.config,owner:'someone-else'};
+  assert.equal((await f.run('ciel_setup_status',{})).details.error.code,'SETUP_CONFIGURATION_CHANGED');
+  assert.deepEqual(f.events,[]);
+ }finally{await f.close();}
+});
 
 test('built SDK connection check emits only budget-settled text and preserves silent stops',async()=>{
  const f=await connectionFixture();try {

@@ -37,6 +37,18 @@ are disabled; `summaryMemoryEnabled:true` is rejected. Tool metadata declares
 option grants no startup admission or live host authority. See the
 [budget protocol](../../contracts/read-task-budget.md).
 
+`workspaceWriteRuntime:true` uses the same reserved budget for the eight business
+read tools and preserves their exact Core-counted text and silent budget stops.
+It cannot be combined with `readOnlyRuntime:true`. Legacy commit/approval tools
+fail with `TASK_DISPATCH_REQUIRED`; qualified native tasks own workspace commits.
+The business bridge does not capture the operator bearer in this profile.
+`setupManagementEnabled:true` can coexist with workspace tasks when all three
+task/transport qualification flags are true, or with all three false/omitted
+while tasks remain disabled. Partial qualification is rejected. Scheduler and
+summary-memory qualification remain disabled for setup management. These flags
+compose plugin routing only; they do not replace protected Core admission,
+resource consent or live qualification.
+
 Trusted factory context supplies `requesterSenderId`, `senderIsOwner` and invocation guards. Tool inputs cannot supply actors, credentials, hosts or outbound destinations. Authority is checked before requests and after responses; revoked pending results cannot return data/cache previews. A dispatched mutation may already have occurred, so inspect/reconcile its outcome.
 
 All runtime tools register through the pinned SDK's explicit version-2 factory

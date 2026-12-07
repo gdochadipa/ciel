@@ -2,11 +2,12 @@ import {ApprovalAcknowledgements} from './approval-ack.js';
 import {providerDiagnostic} from './provider-diagnostics.js';
 export type Identity = { requesterSenderId?: string; senderIsOwner?: boolean; assertInvocationCurrent?: () => void };
 export type Gateway = { isAvailable(): boolean | Promise<boolean>; request<T = unknown>(method: string, params?: Record<string,unknown>): Promise<T> };
-export type Options = { coreUrl?: string; coreToken: string; owner: string; timeoutMs?: number; maxResponseBytes?: number; approvalToken?: string; approvalTransportQualified?: boolean; gateway?: Gateway; schedulerQualified?: boolean; readOnlyRuntime?: boolean };
+export type Options = { coreUrl?: string; coreToken: string; owner: string; timeoutMs?: number; maxResponseBytes?: number; approvalToken?: string; approvalTransportQualified?: boolean; gateway?: Gateway; schedulerQualified?: boolean; readOnlyRuntime?: boolean; workspaceWriteRuntime?: boolean };
 const modelTexts=new WeakMap<object,string>();
 export function secretaryModelText(value:unknown):string {return value && typeof value==='object' && modelTexts.has(value) ? modelTexts.get(value)! : JSON.stringify(value)??'';}
 function withModelText(value:Record<string,unknown>,text:string) {modelTexts.set(value,text);return value;}
 const readTools=['sheets_list','sheets_describe','sheets_read','sheets_search','docs_list','docs_describe','docs_read','docs_search'];
+export function isReadTool(name:string):boolean {return readTools.includes(name);}
 export const commitTools=['sheets_append','sheets_update','docs_apply','sheets_create_tab'] as const;
 type ReadInvocation={reservation:string;maxOutputBytes:number;rows:number;sent:boolean};
 export const docsTools=['docs_list','docs_describe','docs_read','docs_search','docs_preview_change','docs_apply','operations_get_history'] as const;
@@ -54,6 +55,7 @@ export function createSecretary(options: Options) {
  const url = new URL(options.coreUrl ?? DEFAULT_CORE_URL);
  if (url.protocol !== 'http:' || !['127.0.0.1','[::1]'].includes(url.hostname) || url.username || url.password || url.search || url.hash || url.pathname !== '/') fail('INVALID_CORE_DESTINATION');
  if (!options.coreToken || !options.owner) fail('INVALID_CONFIGURATION');
+ if(options.readOnlyRuntime && options.workspaceWriteRuntime)fail('INVALID_CONFIGURATION');
  if(options.readOnlyRuntime && (options.approvalTransportQualified || options.schedulerQualified)) fail('INVALID_CONFIGURATION');
  const authorize = (identity: Identity) => { if (identity.senderIsOwner !== true || identity.requesterSenderId !== options.owner) fail('OWNER_REQUIRED'); identity.assertInvocationCurrent?.(); };
  async function request(path: string, input: unknown, identity:Identity, approval = false, read?:ReadInvocation, raw=false) {
@@ -214,6 +216,7 @@ export function createSecretary(options: Options) {
   authorize(identity);
   if(!commitTools.some(tool=>tool===name))fail('UNKNOWN_TOOL');
   if(options.readOnlyRuntime)fail('READONLY_PROFILE');
+  if(options.workspaceWriteRuntime)fail('TASK_DISPATCH_REQUIRED');
   if(!options.approvalTransportQualified || !options.approvalToken)fail('WRITES_DISABLED');
   const input=shape(value,['operation_id']);
   if(typeof input.operation_id!=='string' || !/^[A-Za-z0-9_-]{1,100}$/.test(input.operation_id))fail('INVALID_INPUT');
@@ -224,6 +227,7 @@ export function createSecretary(options: Options) {
  async function prepareApproval(name: string, value: unknown, identity: Identity) {
   authorize(identity);
   if(!commitTools.some(tool=>tool===name)) return undefined;
+  if(options.workspaceWriteRuntime)fail('TASK_DISPATCH_REQUIRED');
   if(!options.approvalTransportQualified || !options.approvalToken) fail('WRITES_DISABLED');
   const input=shape(value,['operation_id']);
   const operationId=String(input.operation_id);
@@ -247,7 +251,7 @@ export function createSecretary(options: Options) {
   let invocation:ReadInvocation|undefined;
   try {
    authorize(identity);
-   if(!readTools.includes(name))return silent('READONLY_PROFILE');
+   if(!isReadTool(name))return silent('READONLY_PROFILE');
    const admission=await request('/v1/read-budget/reserve',{tool:name},identity,false,undefined,true);
    if(admission.grant===null) {
     if(typeof admission.model_text!=='string' || new TextEncoder().encode(admission.model_text).length>256)fail('INVALID_CORE_RESPONSE');
@@ -278,7 +282,12 @@ export function createSecretary(options: Options) {
    return silent('READ_BUDGET_UNAVAILABLE');
   }
  }
- return { execute:options.readOnlyRuntime?executeReadOnly:execute, prepareApproval, prepareCommit };
+ async function executeWorkspace(name:string,value:unknown,identity:Identity) {
+  // Workspace reads share Core's durable budget. Only the separate native task
+  // transport may commit changes; this bridge never supplies task authority.
+  return isReadTool(name)?executeReadOnly(name,value,identity):execute(name,value,identity);
+ }
+ return { execute:options.readOnlyRuntime?executeReadOnly:options.workspaceWriteRuntime?executeWorkspace:execute, prepareApproval, prepareCommit };
 }
 
 function exactSchedule(value: unknown): Record<string,unknown> {

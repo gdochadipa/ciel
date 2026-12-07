@@ -33,6 +33,14 @@ For an initial setup test:
    Confirm the observed result back to the agent. Registration is tested here;
    Google connectivity and editing need their separate qualification steps.
 
+On WhatsApp, answer the separate native approval message with the exact
+`/approve <approval-id> allow-once` command shown there, or long-press that message
+and add its indicated reaction. Sending `👍 Allow Once` as an ordinary message
+does not record a native decision. Use the native approval ID, which differs from
+Ciel's operation ID. Respond before the prompt expires. OpenClaw 2026.12.3 may
+display `Plugin approval unavailable (no approval route)` after an unanswered
+request times out; inspect the native request status before changing routing.
+
 The current package declares 36 tools, including three bounded setup tools;
 older 26/33-tool packages do not contain them. Installing the skill alone cannot
 activate runtime capabilities. For skill updates and visibility troubleshooting,

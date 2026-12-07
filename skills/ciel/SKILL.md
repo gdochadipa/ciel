@@ -44,6 +44,13 @@ are exposed. They manage registrations, not arbitrary files or host commands.
    approval parameter or borrow authority from `tasks_*`. Already-applied replay
    needs no new decision. If the SDK display limit rejects a large diff, prepare
    a smaller explicit selection; never truncate changes in an approval prompt.
+   On WhatsApp, explain how to answer the separate native prompt: send its exact
+   `/approve <approval-id> allow-once` command, or long-press that prompt and add
+   the indicated reaction. Sending `👍 Allow Once` as a new chat message does
+   not resolve approval. Use only the approval ID supplied by OpenClaw; the Ciel
+   operation_id identifies a different record. If approval fails, inspect status
+   before retrying. OpenClaw 2026.12.3 can report `no approval route` after a
+   timeout; that text alone does not establish that routing is missing.
 5. Inspect the actual returned state. For unknown/uncertain/interrupted outcomes,
    call `ciel_setup_status` with the same operation_id. Do not resend or create a
    replacement intent to bypass unresolved publication. After Core restart,
