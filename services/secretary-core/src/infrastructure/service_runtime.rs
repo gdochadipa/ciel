@@ -2,6 +2,8 @@
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod admission;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
+mod machine_identity;
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod write_admission;
 use super::{config, service_check::ReadOnlySnapshot};
 use crate::domain::read_budget::ReadBudgetPolicy;
@@ -104,6 +106,8 @@ pub struct ReadOnlyRuntimeSnapshot {
     gateway_plan: PathBuf,
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     gateway_digest: String,
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    machine_identity: machine_identity::MachineIdentity,
     secrets: RuntimeSecrets,
     budget: ReadBudgetPolicy,
 }
@@ -233,6 +237,8 @@ impl ReadOnlyRuntimeSnapshot {
             gateway_plan: gateway_plan.to_owned(),
             #[cfg(all(target_os = "linux", target_env = "gnu"))]
             gateway_digest: _gateway_digest,
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            machine_identity: machine_identity::MachineIdentity::default(),
             secrets,
             budget,
         };

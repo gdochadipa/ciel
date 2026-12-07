@@ -14,8 +14,6 @@ use std::path::Path;
 
 pub(super) mod qualification;
 
-const MACHINE_ID: &str = "/etc/machine-id";
-
 pub(super) fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
@@ -65,18 +63,9 @@ pub(super) fn binding(
     prepared: &mut ReadOnlyRuntimeSnapshot,
     plugin_directory: &Path,
 ) -> Result<String, &'static str> {
-    prepared.snapshot.files.open(MACHINE_ID, FileKind::Read)?;
-    let machine_id = prepared.snapshot.files.read(MACHINE_ID)?;
-    let machine_id = std::str::from_utf8(&machine_id).map_err(|_| "machine_identity_invalid")?;
-    let machine_id = machine_id.strip_suffix('\n').unwrap_or(machine_id);
-    if machine_id.len() != 32
-        || machine_id.bytes().all(|b| b == b'0')
-        || !machine_id
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
-        return Err("machine_identity_invalid");
-    }
+    let machine_id = prepared
+        .machine_identity
+        .get(&mut prepared.snapshot.files)?;
     let (generation, _, policy_digest, _) = prepared.snapshot.gateway_binding()?;
     let inputs = prepared.borrowed_inputs()?;
     let manifest = &prepared.snapshot.checked.manifest;
