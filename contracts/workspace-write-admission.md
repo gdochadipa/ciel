@@ -17,6 +17,12 @@ plugin boolean alone supplies no host admission. Every write checks current host
 and policy expiry; policy replacement fences the held runtime. Existing service
 and plugin defaults remain disabled.
 
+Read and workspace admission use the same once-read machine identity within one
+protected snapshot. Recomputing the effective binding revalidates held inputs;
+it never reacquires a readable machine-id handle, rereads its body, adopts another
+identity or relaxes the loader's duplicate-input guard. This reuse grants no write
+authority.
+
 ## Source state invariant
 
 Editing is usable only when all of these match the current physical target/view,
