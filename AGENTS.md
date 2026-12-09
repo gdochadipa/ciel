@@ -29,4 +29,7 @@ For architecture changes, follow [code ownership](.agent/rules/code.md) and [FSM
 - Avoid additional paid services, billing activation and paid quota upgrades unless the user explicitly revises the cost constraint.
 - Keep credentials, tokens, private target IDs, personal workbook contents and raw provider logs out of Git and agent output. Preserve the existing workbook unchanged.
 
+For the current integration/mock-E2E stage, follow the no-Docker scheduling rule
+in [processing rules](.agent/rules/processing.md#current-development-verification-stage).
+
 For verification, use `bash scripts/verify.sh`, actual SDK/dependency locks and checks appropriate to the change. Provider changes also require relevant Google-only simulations through `scripts/acceptance-all.sh`. Report local, simulated-provider and live evidence separately; local success does not qualify the live host.

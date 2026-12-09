@@ -94,6 +94,22 @@ An applied API replay is an early return, not an extra FSM transition.
   decisions, changed-request replay, terminal immutability, restart and accepted
   write/lost response. Assert provider-send count, not just returned status.
 
+## Command-handler pattern
+
+- Keep the bus match as routing. Use named preview, commit, observe and reconcile
+  stages in the owning handler; keep resource-specific validation close to them.
+- Acquire the shared writer once at the coordinating entry point. Private helpers
+  inside that interval borrow the coordinator and must not recursively lock it.
+- Treat `begin_apply` as a durable boundary, not a state variable assignment. Only
+  enter provider mutation code after it succeeds. Keep accepted-write observation
+  and journal finish visible at the call site; do not hide them in retry wrappers.
+- Preserve each route's additional admission checks. Task execution uses its native
+  confirmation and task-ledger permit; extracting a legacy helper must not bypass
+  these gates. A scope grant and a member's operation FSM remain distinct records.
+- At every await after dispatch, consider process loss and lost response. Reconcile
+  from retained evidence; an error returned to the caller cannot undo a sent effect.
+
 For each new mutation, specify its event, guards, persisted intent, provider effect,
 outcome evidence and recovery path before implementation. The table documents
-existing semantics; exhaustive matrix coverage remains required adoption work.
+existing semantics; the exhaustive matrix test lives in
+`services/secretary-core/tests/operation_fsm.rs`.

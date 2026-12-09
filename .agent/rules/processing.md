@@ -51,3 +51,12 @@ owner invocation -> strict tool input -> authenticated Core HTTP
 
 These files are versioned instructions, not a new agent runtime or an assertion
 that every tool automatically loads `.agent/rules/`. AGENTS.md provides the routing.
+
+## Current development verification stage
+
+Until the owner resumes final feature/release qualification, use native integration
+and mocked end-to-end checks with the actual locked SDK and provider adapters.
+Do not start Docker for development verification during this stage. Preserve the
+existing full verification scripts and tests; this scheduling choice does not
+qualify Linux protection, live Google access or native channel delivery. After
+features are complete, report and run the deferred qualification gates separately.
