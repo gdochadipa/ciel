@@ -15,12 +15,19 @@ use std::{
     time::Duration,
 };
 mod evidence;
+mod permissions;
+pub use permissions::JournalPermissions;
 pub mod read_budget;
 mod setup;
 mod setup_source;
 pub mod source_checks;
 pub mod source_writes;
 pub mod write_tasks;
+enum JournalOpenProfile {
+    Existing,
+    Permission,
+}
+
 struct JournalLock {
     file: std::fs::File,
 }
@@ -140,6 +147,14 @@ impl Journal {
     }
 
     async fn open_inner(directory: &Path, recover: bool) -> Result<Self, CoreError> {
+        Self::open_profile(directory, recover, JournalOpenProfile::Existing).await
+    }
+
+    async fn open_profile(
+        directory: &Path,
+        recover: bool,
+        profile: JournalOpenProfile,
+    ) -> Result<Self, CoreError> {
         use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
         if let Ok(meta) = std::fs::symlink_metadata(directory) {
             if meta.file_type().is_symlink() || !meta.is_dir() {
@@ -190,6 +205,7 @@ impl Journal {
         let options = SqliteConnectOptions::new()
             .filename(&db)
             .create_if_missing(false)
+            .foreign_keys(true)
             .journal_mode(SqliteJournalMode::Wal)
             .synchronous(SqliteSynchronous::Full)
             .busy_timeout(Duration::from_secs(5));
@@ -198,6 +214,15 @@ impl Journal {
             .connect_with(options)
             .await
             .map_err(|_| storage())?;
+        let permission_bound: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('permission_runtime_binding','agentic_schema_versions','permission_grants')",
+        ).fetch_one(&pool).await.map_err(|_| storage())?;
+        if permission_bound != 0 && matches!(profile, JournalOpenProfile::Existing) {
+            return Err(CoreError(
+                ErrorKind::Forbidden,
+                "permission_profile_required",
+            ));
+        }
         if recover {
             let bound: i64 = sqlx::query_scalar(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='setup_binding'",
@@ -269,6 +294,7 @@ impl Journal {
             .ok_or(CoreError(ErrorKind::NotFound, "operation_not_found"))
     }
     pub async fn create(&self, mut p: Preview) -> Result<Preview, CoreError> {
+        self.deny_permission_legacy().await?;
         let mut tx = self.pool.begin().await.map_err(|_| storage())?;
         if let Some(row) =
             sqlx::query("SELECT o.*,e.preview FROM operations o LEFT JOIN operation_evidence e USING(operation_id) WHERE o.operation_id=?")
@@ -295,6 +321,9 @@ impl Journal {
         Ok(p)
     }
     async fn transition(&self, id: &str, event: OperationEvent) -> Result<Operation, CoreError> {
+        if !matches!(event, OperationEvent::Finish(_)) {
+            self.deny_permission_legacy().await?;
+        }
         let mut tx = self.pool.begin().await.map_err(|_| storage())?;
         // An optimistic entry-point check may precede concurrent task admission.
         // Membership must be checked in the same transaction as the transition.

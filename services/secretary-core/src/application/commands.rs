@@ -4,6 +4,8 @@ use serde::Deserialize;
 /// Typed in-process application requests, including reads and mutations.
 /// HTTP names and JSON decoding belong to presentation.
 pub enum Command {
+    /// Internal permission control, unavailable to legacy model-tool decoding.
+    Permission(crate::domain::permission::PermissionCommand),
     /// Authenticated setup or explicitly admitted read-runtime management.
     Setup(super::setup::SetupCommand),
     /// Exact owner-only operational evidence maintenance, never provider authority.

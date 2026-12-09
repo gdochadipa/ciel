@@ -75,6 +75,7 @@ impl JournalReadTasks {
         {
             return Err(denied("read_budget_scope_invalid"));
         }
+        journal.deny_permission_legacy().await?;
         if journal.budget_claimed.swap(true, Ordering::AcqRel) {
             return Err(denied("read_budget_already_attached"));
         }

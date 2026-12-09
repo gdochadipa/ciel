@@ -10,6 +10,7 @@ pub mod grids;
 #[cfg(any(target_os = "linux", test))]
 pub(crate) mod launch_authority;
 pub mod operation;
+pub mod permission;
 pub mod projection;
 pub mod read_budget;
 pub mod registry;

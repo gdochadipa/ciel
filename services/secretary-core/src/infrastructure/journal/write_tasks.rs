@@ -85,6 +85,7 @@ impl JournalWriteTasks {
         {
             return Err(CoreError::invalid());
         }
+        journal.deny_permission_legacy().await?;
         if journal.write_tasks_claimed.swap(true, Ordering::SeqCst) {
             return Err(denied("write_tasks_already_attached"));
         }

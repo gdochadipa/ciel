@@ -20,6 +20,7 @@ enum ExecutionPolicy {
     ReadOnly,
     ManagedWrites,
     Setup,
+    Permissions,
 }
 
 /// In-process command dispatch; no broker, queue, or transport dependency.
@@ -29,6 +30,7 @@ pub struct CommandBus {
     pub(crate) source: Arc<dyn WorkspacePort>,
     pub(crate) owner: Arc<str>,
     pub(crate) writes: Option<Arc<Writes>>,
+    permissions: Option<Arc<super::permissions::PermissionAuthority>>,
     policy: ExecutionPolicy,
     authority: Option<Arc<dyn super::ports::RuntimeAuthority>>,
     setup: Option<Arc<super::setup::RegistrySetup>>,
@@ -48,6 +50,7 @@ impl CommandBus {
             source: Arc::new(sheets),
             owner: owner.into(),
             writes: None,
+            permissions: None,
             policy: ExecutionPolicy::Legacy,
             authority: None,
             setup: None,
@@ -64,9 +67,27 @@ impl CommandBus {
             owner: setup.owner().into(),
             source: Arc::new(NoWorkspace),
             writes: None,
+            permissions: None,
             policy: ExecutionPolicy::Setup,
             authority: None,
             setup: Some(Arc::new(setup)),
+        }
+    }
+    /// Compose isolated permission control without a provider or mutation coordinator.
+    pub fn new_permissions(authority: super::permissions::PermissionAuthority) -> Self {
+        Self {
+            registry: Arc::new(Registry {
+                version: "permission-foundation".into(),
+                spreadsheets: vec![],
+                documents: vec![],
+            }),
+            owner: authority.owner().into(),
+            source: Arc::new(NoWorkspace),
+            writes: None,
+            permissions: Some(Arc::new(authority)),
+            policy: ExecutionPolicy::Permissions,
+            authority: None,
+            setup: None,
         }
     }
     /// Explicit read-only construction is independent of coordinator enablement.
@@ -272,6 +293,18 @@ impl CommandBus {
     }
 
     async fn dispatch(&self, command: Command) -> Result<Value, CoreError> {
+        if self.policy == ExecutionPolicy::Permissions {
+            return match (command, self.permissions.as_ref()) {
+                (Command::Permission(command), Some(authority)) => authority.execute(command).await,
+                _ => Err(CoreError(ErrorKind::Forbidden, "permission_profile")),
+            };
+        }
+        if matches!(command, Command::Permission(_)) {
+            return Err(CoreError(
+                ErrorKind::Forbidden,
+                "permission_profile_required",
+            ));
+        }
         if self.policy == ExecutionPolicy::Setup {
             return match (command, self.setup.as_ref()) {
                 (Command::Setup(command), Some(setup)) => setup.execute(command).await,
@@ -337,7 +370,8 @@ impl CommandBus {
             return Err(CoreError(ErrorKind::Forbidden, "readonly_profile"));
         }
         match command {
-            Command::Setup(_)
+            Command::Permission(_)
+            | Command::Setup(_)
             | Command::Cleanup(_)
             | Command::TaskControl(_)
             | Command::TaskExecute { .. } => {
