@@ -77,7 +77,16 @@ impl JournalPermissions {
                 .execute(&mut **tx)
                 .await
                 .map_err(|_| storage())?;
-            sqlx::query("INSERT INTO permission_heads VALUES(?,?) ON CONFLICT(resource_id) DO UPDATE SET grant_id=excluded.grant_id").bind(&grant.resource.resource_id).bind(&grant.grant_id).execute(&mut **tx).await.map_err(|_|storage())?;
+            sqlx::query(
+                "INSERT INTO permission_heads VALUES(?,?)
+                ON CONFLICT(resource_id)
+                DO UPDATE SET grant_id=excluded.grant_id",
+            )
+            .bind(&grant.resource.resource_id)
+            .bind(&grant.grant_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(|_| storage())?;
         }
         sqlx::query("INSERT INTO permission_decision_receipts VALUES(?,?,?,?,?,?,?)")
             .bind(&receipt.receipt_id)
@@ -92,7 +101,17 @@ impl JournalPermissions {
             .map_err(|_| storage())?;
         let resolved = outcome.resolved_state();
         if let Some(resolved) = resolved {
-            sqlx::query("UPDATE permission_proposals SET state=?,resolved_at=? WHERE proposal_id=? AND state='pending'").bind(resolved.as_str()).bind(now).bind(&proposed.proposal_id).execute(&mut **tx).await.map_err(|_|storage())?;
+            sqlx::query(
+                "UPDATE permission_proposals SET state=?,resolved_at=?
+                WHERE proposal_id=?
+                AND state='pending'",
+            )
+            .bind(resolved.as_str())
+            .bind(now)
+            .bind(&proposed.proposal_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(|_| storage())?;
         }
         audit(tx, &receipt.receipt_id, "permission_decision_recorded", now).await?;
         Ok(json!(receipt))
@@ -104,9 +123,29 @@ impl JournalPermissions {
     ) -> Result<(Proposal, ProposalState, bool), CoreError> {
         let route_key = reply.route.key();
         let id: Option<String> = if let Some(message) = &reply.reply_to {
-            sqlx::query_scalar("SELECT proposal_id FROM permission_deliveries WHERE conversation_key=? AND message_id=? AND state='sent'").bind(&route_key).bind(message).fetch_optional(&mut **tx).await.map_err(|_|storage())?
+            sqlx::query_scalar(
+                "SELECT proposal_id
+                FROM permission_deliveries
+                WHERE conversation_key=?
+                AND message_id=?
+                AND state='sent'",
+            )
+            .bind(&route_key)
+            .bind(message)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(|_| storage())?
         } else {
-            sqlx::query_scalar("SELECT proposal_id FROM permission_proposals WHERE conversation_key=? AND state='pending'").bind(&route_key).fetch_optional(&mut **tx).await.map_err(|_|storage())?
+            sqlx::query_scalar(
+                "SELECT proposal_id
+                FROM permission_proposals
+                WHERE conversation_key=?
+                AND state='pending'",
+            )
+            .bind(&route_key)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(|_| storage())?
         };
         let id = id.ok_or(CoreError(
             ErrorKind::NotFound,

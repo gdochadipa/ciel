@@ -57,7 +57,16 @@ impl JournalPermissions {
         .execute(&mut **tx)
         .await
         .map_err(|_| storage())?;
-        let pending:Option<String>=sqlx::query_scalar("SELECT proposal_id FROM permission_proposals WHERE conversation_key=? AND state='pending'").bind(&route_key).fetch_optional(&mut **tx).await.map_err(|_|storage())?;
+        let pending: Option<String> = sqlx::query_scalar(
+            "SELECT proposal_id
+                FROM permission_proposals
+                WHERE conversation_key=?
+                AND state='pending'",
+        )
+        .bind(&route_key)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(|_| storage())?;
         if pending.is_some() && !request.replace_pending {
             return Err(CoreError(
                 ErrorKind::Conflict,
@@ -65,9 +74,20 @@ impl JournalPermissions {
             ));
         }
         if let Some(pending) = pending {
-            sqlx::query("UPDATE permission_proposals SET state='cancelled',resolved_at=? WHERE proposal_id=?").bind(now).bind(&pending).execute(&mut **tx).await.map_err(|_|storage())?;
+            sqlx::query("UPDATE permission_proposals SET state='cancelled',resolved_at=? WHERE proposal_id=?")
+.bind(now)
+.bind(&pending)
+.execute(&mut **tx)
+.await
+.map_err(|_|storage())?;
         }
-        let unsafe_unquoted:i64=sqlx::query_scalar("SELECT COUNT(*) FROM permission_proposals WHERE conversation_key=? AND state IN ('cancelled','expired')").bind(&route_key).fetch_one(&mut **tx).await.map_err(|_|storage())?;
+        let requires_reply: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM permission_proposals WHERE conversation_key=?)",
+        )
+        .bind(&route_key)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(|_| storage())?;
         let sequence: i64 = sqlx::query_scalar(
             "SELECT COALESCE(MAX(sequence),0)+1 FROM permission_proposals WHERE conversation_key=?",
         )
@@ -85,7 +105,7 @@ impl JournalPermissions {
             created_at: now,
             expires_at: now.checked_add(PROPOSAL_SECONDS).ok_or_else(invalid)?,
             expected_head: previous.map(|g| g.grant_id),
-            requires_reply: unsafe_unquoted > 0,
+            requires_reply,
         };
         proposed.proposal_digest = proposed.seal();
         sqlx::query("INSERT INTO permission_proposals VALUES(?,?,?,?,?,?,?,'pending',NULL)")

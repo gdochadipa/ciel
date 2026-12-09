@@ -35,7 +35,6 @@ impl PermissionBinding {
 }
 
 /// Operator-supplied physical file/principal identity and discovery labels.
-/// Persisted physical binding and revocation epoch, independent of display labels.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResourceDefinition {
@@ -160,7 +159,6 @@ impl PermissionScope {
 }
 
 /// Idempotent native proposal input; owner and timezone come from configuration.
-/// Immutable consent preview; resolution is stored separately.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProposalRequest {
@@ -253,7 +251,7 @@ pub(crate) struct DecisionContext<'a> {
     pub now: i64,
 }
 
-/// A qualified transport reply; model or source text cannot supply this role.
+/// Reply metadata requiring authentication at the native presentation boundary.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OwnerReply {
@@ -303,6 +301,7 @@ pub enum PermissionCommand {
     Revoke { resource_id: String },
 }
 
+/// Persisted physical binding and revocation epoch, independent of display labels.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Resource {
@@ -311,6 +310,33 @@ pub struct Resource {
     pub epoch: i64,
     pub binding_digest: String,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ConsentStatus {
+    Active,
+    Expired,
+    Revoked,
+    NotGranted,
+    ClockInvalid,
+}
+impl Resource {
+    pub(crate) fn consent_status(&self, grant: Option<&Grant>, now: i64) -> ConsentStatus {
+        match grant {
+            Some(grant)
+                if grant.resource.epoch != self.epoch
+                    || grant.resource.binding_digest != self.binding_digest =>
+            {
+                ConsentStatus::Revoked
+            }
+            Some(grant) if now < grant.starts_at => ConsentStatus::ClockInvalid,
+            Some(grant) if now >= grant.expires_at => ConsentStatus::Expired,
+            Some(_) => ConsentStatus::Active,
+            None if self.epoch > 0 => ConsentStatus::Revoked,
+            None => ConsentStatus::NotGranted,
+        }
+    }
+}
+/// Immutable consent preview; resolution is stored separately.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Proposal {
@@ -395,7 +421,7 @@ pub struct DecisionReceipt {
 /// Add calendar months in the configured IANA zone, not a fixed day count.
 /// # Errors
 /// Rejects unknown zones, invalid timestamps and out-of-range calendar results.
-pub fn grant_expiry(starts_at: i64, timezone: &str) -> Result<i64, CoreError> {
+pub(crate) fn grant_expiry(starts_at: i64, timezone: &str) -> Result<i64, CoreError> {
     let zone: Tz = timezone.parse().map_err(|_| invalid())?;
     let start = DateTime::<Utc>::from_timestamp(starts_at, 0)
         .filter(|_| starts_at > 0)
@@ -441,9 +467,15 @@ pub(crate) fn scope_digest(
     resource: &Resource,
     scope: &PermissionScope,
 ) -> String {
-    digest(
-        &json!({"domain":"ciel.permission.scope.v1","binding":binding,"physical_id":resource.definition.physical_id,"principal":resource.definition.principal,"epoch":resource.epoch,"scope":scope,"rules_version":1}),
-    )
+    digest(&json!({
+        "domain": "ciel.permission.scope.v1",
+        "binding": binding,
+        "physical_id": resource.definition.physical_id,
+        "principal": resource.definition.principal,
+        "epoch": resource.epoch,
+        "scope": scope,
+        "rules_version": 1
+    }))
 }
 pub(crate) fn request_digest<T: Serialize>(label: &str, request: &T) -> String {
     digest(&json!({"domain":label,"request":request}))

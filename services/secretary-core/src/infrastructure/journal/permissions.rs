@@ -42,7 +42,7 @@ impl Journal {
         journal.recover().await?;
         Ok(journal)
     }
-    /// Attach permission control only after the exact configured profile was adopted.
+    /// Requires prior permission-profile adoption; execution checks the persisted binding.
     /// # Errors
     /// Rejects invalid binding inputs. The persisted binding is checked on each command.
     pub fn permission_ledger(

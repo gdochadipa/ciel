@@ -47,7 +47,7 @@ Renewal creates another immutable grant and conditionally advances the head from
 the exact base. It does not extend an existing row or reset usage.
 
 The first unambiguous pending proposal can accept an unquoted decision after known
-sent evidence. Following a cancelled/expired predecessor, the owner must reply to
+sent evidence. Following any earlier proposal in that route, the owner must reply to
 the intended summary. No UUID entry is required of a human. An explicit reply to
 an old delivery never selects the newest pending proposal. A stale head or epoch
 cannot authorize a new grant. A receipt describes a **past decision**, not current

@@ -36,13 +36,29 @@ pub(super) async fn check_binding(
     Ok(())
 }
 pub(super) async fn adopt(journal: &Journal, binding: &PermissionBinding) -> Result<(), CoreError> {
-    let exists:i64=sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='permission_runtime_binding'").fetch_one(&journal.pool).await.map_err(|_|storage())?;
+    let exists: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)
+                FROM sqlite_master
+                WHERE type='table'
+                AND name='permission_runtime_binding'",
+    )
+    .fetch_one(&journal.pool)
+    .await
+    .map_err(|_| storage())?;
     if exists != 0 {
         let mut tx = journal.pool.begin().await.map_err(|_| storage())?;
         check_binding(&mut tx, binding).await?;
         return Ok(());
     }
-    let partial:i64=sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('agentic_schema_versions','permission_grants')").fetch_one(&journal.pool).await.map_err(|_|storage())?;
+    let partial: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)
+                FROM sqlite_master
+                WHERE type='table'
+                AND name IN ('agentic_schema_versions','permission_grants')",
+    )
+    .fetch_one(&journal.pool)
+    .await
+    .map_err(|_| storage())?;
     if partial != 0 {
         return Err(CoreError(ErrorKind::Conflict, "permission_schema_mismatch"));
     }

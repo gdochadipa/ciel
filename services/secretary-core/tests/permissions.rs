@@ -832,3 +832,124 @@ async fn unknown_schema_versions_and_legacy_task_attachment_are_refused() {
         "permission_schema_mismatch"
     );
 }
+
+#[tokio::test]
+async fn scope_limits_and_delivery_limit_reject_excess_without_corrupting_the_pending_proposal() {
+    let fixture = Fixture::new("2024-01-01T00:00:00Z", "UTC").await;
+    let selected = |tabs: Value, actions: Value| {
+        json!({
+            "action": "propose", "request_id": "bounded", "resource_id": fixture.resource["resource_id"],
+            "route": Fixture::route(), "scope": {"tabs": {"kind": "selected", "tabs": tabs}, "actions": actions}
+        })
+    };
+    for request in [
+        selected(json!([{"sheet_id": 0, "range": "A1:B2"}]), json!([])),
+        selected(
+            json!([{"sheet_id": 0, "range": "A1:B2"}]),
+            json!(["read", "create_tab"]),
+        ),
+        selected(
+            json!([{"sheet_id": 2147483648_u32, "range": "A1:B2"}]),
+            json!(["read"]),
+        ),
+        selected(
+            json!([{"sheet_id": 0, "range": "not-a-range"}]),
+            json!(["read"]),
+        ),
+        selected(
+            json!((0..65)
+                .map(|sheet_id| json!({"sheet_id": sheet_id, "range": "A1:B2"}))
+                .collect::<Vec<_>>()),
+            json!(["read"]),
+        ),
+    ] {
+        rejected(&fixture.bus, request, "permission_invalid_input").await;
+    }
+    let proposal = execute(
+        &fixture.bus,
+        selected(
+            json!((0..64)
+                .map(|sheet_id| json!({"sheet_id": sheet_id, "range": "A1:B2"}))
+                .collect::<Vec<_>>()),
+            json!(["read"]),
+        ),
+    )
+    .await;
+    let delivery = |index: usize| {
+        json!({
+            "action": "delivery", "delivery_id": format!("delivery-{index}"), "proposal_id": proposal["proposal_id"],
+            "route": Fixture::route(), "scope_digest": proposal["scope_digest"], "proposal_digest": proposal["proposal_digest"],
+            "state": "sent", "message_id": format!("summary-{index}")
+        })
+    };
+    for index in 0..16 {
+        execute(&fixture.bus, delivery(index)).await;
+    }
+    let replay = execute(&fixture.bus, delivery(0)).await;
+    assert_eq!(replay["message_id"], "summary-0");
+    rejected(&fixture.bus, delivery(16), "permission_delivery_limit").await;
+    let receipt = execute(
+        &fixture.bus,
+        Fixture::reply("owner-reply", Some("summary-15"), "setuju"),
+    )
+    .await;
+    assert_eq!(receipt["outcome"], "accepted");
+    assert_eq!(fixture.status().await["status"], "active");
+}
+
+#[tokio::test]
+async fn a_changed_head_in_another_conversation_makes_the_old_proposal_stale() {
+    let fixture = Fixture::new("2024-01-01T00:00:00Z", "UTC").await;
+    let first = fixture.propose("first", false, false).await;
+    fixture.delivered(&first, "first-summary", "sent").await;
+    let mut other = first["request"].clone();
+    other["action"] = json!("propose");
+    other["request_id"] = json!("other");
+    other["route"]["conversation"] = json!("other-private");
+    let second = execute(&fixture.bus, other).await;
+    execute(&fixture.bus, json!({
+        "action": "delivery", "delivery_id": "other-delivery", "proposal_id": second["proposal_id"],
+        "route": second["request"]["route"], "scope_digest": second["scope_digest"], "proposal_digest": second["proposal_digest"],
+        "state": "sent", "message_id": "other-summary"
+    })).await;
+    let mut reply = Fixture::reply("other-reply", Some("other-summary"), "setuju");
+    reply["route"] = second["request"]["route"].clone();
+    let receipt = execute(&fixture.bus, reply).await;
+    assert_eq!(receipt["outcome"], "accepted");
+    let current = fixture.status().await["grant"].clone();
+    let stale = execute(
+        &fixture.bus,
+        Fixture::reply("late-first", Some("first-summary"), "setuju"),
+    )
+    .await;
+    assert_eq!(stale["outcome"], "stale");
+    assert!(stale["grant_id"].is_null());
+    assert_eq!(fixture.status().await["grant"], current);
+}
+
+#[tokio::test]
+async fn a_late_unquoted_reply_to_a_resolved_summary_cannot_approve_a_later_proposal() {
+    for decision in ["setuju", "tidak"] {
+        let fixture = Fixture::new("2024-01-01T00:00:00Z", "UTC").await;
+        let first = fixture.propose("first", false, false).await;
+        fixture.delivered(&first, "first-summary", "sent").await;
+        execute(&fixture.bus, Fixture::reply("first-reply", None, decision)).await;
+        let before = fixture.status().await["grant"].clone();
+        let second = fixture.propose("second", false, false).await;
+        fixture.delivered(&second, "second-summary", "sent").await;
+        let late = execute(
+            &fixture.bus,
+            Fixture::reply("delayed-unquoted", None, "setuju"),
+        )
+        .await;
+        assert_eq!(late["outcome"], "ambiguous");
+        assert!(late["grant_id"].is_null());
+        assert_eq!(fixture.status().await["grant"], before);
+        let current = execute(
+            &fixture.bus,
+            Fixture::reply("current-reply", Some("second-summary"), "setuju"),
+        )
+        .await;
+        assert_eq!(current["outcome"], "accepted");
+    }
+}
