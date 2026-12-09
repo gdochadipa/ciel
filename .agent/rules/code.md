@@ -32,11 +32,46 @@ are in [fsm.md](fsm.md), [memory.md](memory.md) and [processing.md](processing.m
 - Put essential rationale in the code comment itself. Optional references must
   not make committed code depend on unpublished local documentation.
 
+## Rust ownership and resource lifetime
+
+- Borrow previews, registry entries and source buffers during a handler. Move owned
+  input into its owning stage; clone only for an independent snapshot or shared
+  ownership. Prefer iterator adapters over intermediate allocation when readable.
+- Share the existing coordinator, journal and provider ports through `Arc`. A bus
+  clone shares its writer mutex; constructing a second coordinator is not cloning.
+- Use RAII for locks, transactions, descriptors and temporary resources. Hold the
+  async writer guard through the complete mutation coordination interval required
+  by [fsm.md](fsm.md). Helpers called under that guard must not acquire it again.
+  Keep unrelated read-only work outside this critical section.
+- Use `Result` and `?` with contextual errors at boundaries. Treat cancellation or
+  a transport/storage error after applying is committed as possible interrupted
+  execution, never evidence that the provider rejected a write. Preserve the journal for recovery.
+- Prefer named stages and descriptive bindings over compressed control flow.
+  Add public Rust documentation for changed interfaces, including relevant errors.
+
+## TypeScript boundaries and async lifetime
+
+- Keep strict types. Accept external payloads as `unknown`, validate once at their
+  boundary and narrow before use. Preserve missing booleans separately from false,
+  and valid numeric zero separately from missing input.
+- Use discriminated unions for successful/failed or pending/completed results.
+  Use exhaustive dispatch for fixed action sets. Avoid `any`, non-null assertions
+  and unchecked casts; validation must justify a boundary assertion.
+- Write one logical step per line with consistent indentation. Name phases instead
+  of nesting approval, networking and response validation in dense expressions.
+- Await promises or explicitly retain and observe their outcomes. Native approval
+  resolution and Core acknowledgement are distinct; the latter still gates apply.
+  Recheck invocation authority after awaits that cross an effect boundary.
+- Bound caches, response bytes, queues and deadlines. Release readers, timers and
+  abort resources in `finally`. An unknown acknowledgement remains unknown after
+  a late success until the authorized recovery path establishes the result.
+
 ## Verification and adoption
 
 - Use the existing formatter/linter/type-check/test toolchain. Integrate FSM matrix
   and layer-dependency checks into `scripts/verify.sh`; violations must fail checks.
-  These additional checks are required adoption work, not already verified features.
+  The existing matrix test runs through Cargo; layer-dependency enforcement remains
+  adoption work and must not be reported as implemented.
 - Naming clarity, responsibility boundaries and comment rationale require review.
   Automated success does not prove these review obligations were met.
 - Start adoption in FSM/mutation/approval/journal/recovery; apply rules elsewhere

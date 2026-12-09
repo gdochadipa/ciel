@@ -157,6 +157,68 @@ async fn apply(app: &Router, id: &str) -> (u16, Value) {
     .await
 }
 #[tokio::test]
+async fn wrong_commit_action_preserves_approval_and_never_sends() {
+    let (provider, url, server) = fixture().await;
+    let directory = tempfile::tempdir().unwrap();
+    let app = app(&url, Some("B2:C8"), directory.path()).await;
+    let intent = preview(&app, change("action-bound", "B2:B2", json!([[42]]))).await;
+    approve(&app, &intent).await;
+    let before = provider.book.lock().await.clone();
+
+    let (status, result) = call(
+        &app,
+        "/v1/tools/sheets_append",
+        json!({"operation_id":"action-bound"}),
+        false,
+    )
+    .await;
+    assert_eq!(status, 409);
+    assert_eq!(result["error"]["code"], "operation_action_mismatch");
+    let (status, history) = call(
+        &app,
+        "/v1/tools/sheets_get_history",
+        json!({"operation_id":"action-bound"}),
+        false,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(history["data"]["operation"]["state"], "approved");
+    assert_eq!(provider.sends.load(Ordering::SeqCst), 0);
+    assert_eq!(*provider.book.lock().await, before);
+    server.abort();
+}
+
+#[tokio::test]
+async fn concurrent_apply_replays_share_the_writer_and_send_one_provider_mutation() {
+    let (provider, url, server) = fixture().await;
+    let directory = tempfile::tempdir().unwrap();
+    let app = app(&url, Some("B2:C8"), directory.path()).await;
+    let intent = preview(&app, change("parallel-replay", "B2:B2", json!([[42]]))).await;
+    approve(&app, &intent).await;
+
+    let (first, second) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::join!(
+            apply(&app, "parallel-replay"),
+            apply(&app, "parallel-replay")
+        )
+    })
+    .await
+    .expect("concurrent replays must complete without recursively locking the writer");
+
+    for (status, result) in [first, second] {
+        assert_eq!(status, 200, "{result}");
+        assert_eq!(result["data"]["state"], "applied");
+        assert_eq!(result["data"]["preview_digest"], intent["preview_digest"]);
+    }
+    assert_eq!(provider.sends.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        provider.book.lock().await["sheets"][0]["data"][0]["rowData"][1]["values"][1],
+        json!({"userEnteredValue":{"numberValue":42}})
+    );
+    server.abort();
+}
+
+#[tokio::test]
 async fn grid_approval_literal_values_clear_and_replay_preserve_other_cells() {
     let (p, url, server) = fixture().await;
     let app = app(&url, Some("B2:C8"), &path()).await;

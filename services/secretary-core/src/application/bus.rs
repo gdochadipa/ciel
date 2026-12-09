@@ -1,3 +1,6 @@
+//! Commands are awaited in process; a completed command does not imply an applied
+//! write. Callers must inspect the returned operation state.
+
 use super::{
     commands::{Command, Search},
     ports::WorkspacePort,
@@ -246,9 +249,16 @@ impl CommandBus {
         }
         Ok(writes)
     }
+    /// Dispatch within the current runtime authority and withhold results if it changes.
+    ///
+    /// # Errors
+    /// Returns runtime-admission, validation or handler errors. A post-dispatch
+    /// authority failure does not prove that a provider effect was never sent.
     pub async fn execute(&self, command: Command) -> Result<Value, CoreError> {
         self.check_authority()?;
         let result = self.dispatch(command).await;
+        // Authority may change while awaiting I/O. Withholding a stale result is
+        // deliberate; callers must consult the journal before attempting recovery.
         self.check_authority()?;
         result
     }
@@ -326,6 +336,7 @@ impl CommandBus {
         {
             return Err(CoreError(ErrorKind::Forbidden, "readonly_profile"));
         }
+        let writes_enabled = self.writes.as_ref().is_some_and(|writes| writes.enabled);
         match command {
             Command::Setup(_)
             | Command::Cleanup(_)
@@ -334,22 +345,64 @@ impl CommandBus {
                 unreachable!("task commands routed above")
             }
 
-            Command::DocsList => Ok(
-                json!({"documents":self.registry.documents.iter().filter(|d|d.readable).map(|d|json!({"document":d.alias,"id":d.id,"readable":true,"writable":d.writable && self.writes.as_ref().is_some_and(|w|w.enabled)})).collect::<Vec<_>>(),"mapping_version":self.registry.version}),
-            ),
+            Command::DocsList => {
+                let documents = self
+                    .registry
+                    .documents
+                    .iter()
+                    .filter(|document| document.readable)
+                    .map(|document| {
+                        json!({
+                            "document": document.alias,
+                            "id": document.id,
+                            "readable": true,
+                            "writable": document.writable && writes_enabled,
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                Ok(json!({
+                    "documents": documents,
+                    "mapping_version": self.registry.version,
+                }))
+            }
             Command::DocsDescribe(p) => super::documents::describe(self, &p.document).await,
             Command::DocsRead(p) => super::documents::read(self, p).await,
             Command::DocsSummary(p) => super::documents::summary_context(self, p).await,
             Command::DocsSummaryMany(p) => super::documents::summary_selected(self, p).await,
             Command::DocsSearch(p) => super::documents::search(self, p).await,
-            Command::List => Ok(
-                json!({"spreadsheets":self.registry.spreadsheets.iter().filter(|s|s.readable).map(|s|json!({"spreadsheet":s.alias,"id":s.id,"readable":true,"create_tabs":s.create_tabs && self.writes.as_ref().is_some_and(|w|w.enabled),"writable":self.writes.as_ref().is_some_and(|w|w.enabled)&&s.views.iter().any(|v|v.structured() || v.writable_range.is_some())})).collect::<Vec<_>>(),"mapping_version":self.registry.version}),
-            ),
-            Command::Describe(p) => {
-                let s = self.registry.lookup(&p.spreadsheet)?;
-                Ok(
-                    json!({"spreadsheet":s.alias,"id":s.id,"mapping_version":self.registry.version,"views":s.views,"create_tabs":s.create_tabs && self.writes.as_ref().is_some_and(|w|w.enabled),"writable":self.writes.as_ref().is_some_and(|w|w.enabled)&&s.views.iter().any(|v|v.structured() || v.writable_range.is_some())}),
-                )
+            Command::List => {
+                let spreadsheets = self
+                    .registry
+                    .spreadsheets
+                    .iter()
+                    .filter(|spreadsheet| spreadsheet.readable)
+                    .map(|spreadsheet| {
+                        json!({
+                            "spreadsheet": spreadsheet.alias,
+                            "id": spreadsheet.id,
+                            "readable": true,
+                            "create_tabs": spreadsheet.create_tabs && writes_enabled,
+                            "writable": writes_enabled && spreadsheet.views.iter()
+                                .any(|view| view.structured() || view.writable_range.is_some()),
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                Ok(json!({
+                    "spreadsheets": spreadsheets,
+                    "mapping_version": self.registry.version,
+                }))
+            }
+            Command::Describe(request) => {
+                let spreadsheet = self.registry.lookup(&request.spreadsheet)?;
+                Ok(json!({
+                    "spreadsheet": spreadsheet.alias,
+                    "id": spreadsheet.id,
+                    "mapping_version": self.registry.version,
+                    "views": spreadsheet.views,
+                    "create_tabs": spreadsheet.create_tabs && writes_enabled,
+                    "writable": writes_enabled && spreadsheet.views.iter()
+                        .any(|view| view.structured() || view.writable_range.is_some()),
+                }))
             }
             Command::Read(p) => read(self, &p.spreadsheet, &p.view, None, p.limit, p.cursor).await,
             Command::SheetSummary(p) => super::sheets_summary::summary(self, p).await,

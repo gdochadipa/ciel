@@ -71,9 +71,10 @@ test('pending barriers have a fixed capacity and duplicate callbacks do not cons
 });
 
 test('expired captures and invalid local acknowledgement deadlines fail closed',async()=>{
- for(const timeout of [0,-1,1.5,NaN,Infinity,11001])expect(()=>new ApprovalAcknowledgements(timeout)).toThrow('INVALID_APPROVAL_TIMEOUT');
+ for(const timeout of [0,-1,1.5,NaN,Infinity,-Infinity,11001])expect(()=>new ApprovalAcknowledgements(timeout)).toThrow('INVALID_APPROVAL_TIMEOUT');
+ for(const timeout of [1,11000])expect(()=>new ApprovalAcknowledgements(timeout)).not.toThrow();
  const registry=new ApprovalAcknowledgements();
- for(const expiry of [0,Date.now()-1,NaN,Infinity])expect(()=>registry.reserve('expired',expiry,check,async()=>{})).toThrow('PREVIEW_EXPIRED');
+ for(const expiry of [0,Date.now()-1,NaN,Infinity,-Infinity])expect(()=>registry.reserve('expired',expiry,check,async()=>{})).toThrow('PREVIEW_EXPIRED');
 });
 
 const owner:Identity={requesterSenderId:'owner',senderIsOwner:true};
@@ -106,6 +107,43 @@ test('bridge waits for Core approval acknowledgement when the native caller does
   f.response.resolve(Response.json({ok:true,data:{state:'approved'}}));expect((await callback).ok).toBe(true);expect((await write).ok).toBe(true);
   expect(f.paths).toEqual(['/v1/tools/sheets_preview_change','/v1/operations/op/approval','/v1/tools/sheets_update']);
  } finally {f.close();}
+});
+
+test('fast Core acknowledgement releases the bridge deadline on success and refusal',async()=>{
+ const bridgeUrl=new URL('../src/bridge.ts',import.meta.url).href;
+ for(const approved of [true,false]) {
+  const script=`
+   import {createSecretary} from ${JSON.stringify(bridgeUrl)};
+   const preview=${JSON.stringify(preview)};
+   globalThis.fetch=async(input)=>{
+    const path=new URL(String(input)).pathname;
+    if(path.endsWith('/sheets_preview_change'))return Response.json({ok:true,data:preview});
+    if(path.endsWith('/approval'))return Response.json({ok:true,data:{state:${JSON.stringify(approved?'approved':'rejected')}}});
+    throw Error('Unexpected route');
+   };
+   const bridge=createSecretary(${JSON.stringify(options)});
+   const owner=${JSON.stringify(owner)};
+   await bridge.execute('sheets_preview_change',${JSON.stringify(change)},owner);
+   const approval=await bridge.prepareApproval('sheets_update',{operation_id:'op'},owner);
+   if(approval===undefined)throw Error('Required approval missing');
+   const callback=approval.onResolution('allow-once').then(()=>true,()=>false);
+   const commit=await bridge.prepareCommit('sheets_update',{operation_id:'op'},owner).then(()=>true,()=>false);
+   if(commit!==${approved} || await callback!==${approved})throw Error('Unexpected approval outcome');
+  `;
+  const child=Bun.spawn([process.execPath,'--eval',script],{stdout:'ignore',stderr:'pipe'});
+  let deadline:ReturnType<typeof setTimeout>|undefined;
+  try {
+   const exit=await Promise.race([
+    child.exited,
+    new Promise<null>(resolve=>{deadline=setTimeout(()=>resolve(null),2000);}),
+   ]);
+   expect(exit).toBe(0);
+  } finally {
+   if(deadline!==undefined)clearTimeout(deadline);
+   child.kill();await child.exited;
+   await new Response(child.stderr).text();
+  }
+ }
 });
 
 test('bridge never commits after an asynchronously refused or malformed approval acknowledgement',async()=>{

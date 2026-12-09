@@ -1,3 +1,6 @@
+//! Pure operation decisions. Callers supply time and evidence; this module performs
+//! no I/O. A legal transition still needs the journal's durable commit before use.
+
 use super::error::{CoreError, ErrorKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -17,6 +20,8 @@ impl ResourceKind {
         *self == Self::Sheets
     }
 }
+/// Legacy `spreadsheet`/`view` fields also identify Docs targets; renaming them
+/// changes persisted JSON and approval digests.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Preview {
     #[serde(default, skip_serializing_if = "ResourceKind::is_sheets")]
@@ -137,6 +142,10 @@ impl OperationState {
             Self::Reconciliation => "reconciliation",
         }
     }
+    /// Decide a legal transition without performing effects or granting authority.
+    ///
+    /// # Errors
+    /// Returns `operation_conflict` for a state/event pair outside the FSM contract.
     pub fn transition(self, event: OperationEvent) -> Result<Self, CoreError> {
         use OperationEvent::*;
         match (self, event) {
@@ -144,6 +153,8 @@ impl OperationState {
             (Self::Previewed, Reject) | (Self::Rejected, Reject) => Ok(Self::Rejected),
             (Self::Previewed | Self::Approved, Expire) => Ok(Self::Expired),
             (Self::Approved, BeginApply) => Ok(Self::Applying),
+            // Interrupted execution cannot prove rejection: recovery observes,
+            // rather than making the approved intent executable again.
             (Self::Applying, Recover) => Ok(Self::Reconciliation),
             (Self::Applying, Finish(outcome)) => Ok(outcome.state()),
             (
