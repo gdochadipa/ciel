@@ -33,9 +33,25 @@ qualification is claimed by the library integration tests.
 | register | Operator configuration supplies a physical Sheets ID, principal identity, alias and display name. Principal is an identity, never credential material or a file to open. Alias collisions fail. Metadata-only changes retain identity; principal changes revoke the previous epoch. |
 | propose | Creates one immutable 24-hour preview per private route. Request ID is an internal idempotency key, not authority. Same request replays without moving dates; changed reuse conflicts. Explicit replacement cancels its predecessor and requires a reply to the new summary. |
 | delivery | Records immutable native delivery evidence tied to the exact proposal and scope digests. Only observed `sent` evidence can correlate acceptance. `unknown`/`failed` never become invented delivery. At most 16 delivery records per proposal bound correlation work. |
-| decide | Only exact `setuju`/`tidak`, ignoring case and surrounding whitespace, are decisions. Quoted, negated or additional words fail recognition. Same inbound identity and original request bytes replay one receipt; changed content conflicts. |
+| decide | Recognizes exact supported-language decision labels below, ignoring case and surrounding whitespace. Quoted, negated or additional words fail recognition. Same inbound identity and original request bytes replay one receipt; changed content conflicts. |
 | inspect | Returns recorded current consent, its immutable grant and expiry. This is not source/provider readiness or an execution permit. |
 | revoke | Advances the resource epoch, clears the current head and cancels pending previews atomically. Historical grants and receipts remain; replaying a past accepted receipt cannot restore authority. |
+
+Decision labels currently support two languages:
+
+| Language | Allow | Deny |
+| --- | --- | --- |
+| Indonesian | `setuju` | `tidak` |
+| English | `allow`, `approve`, `yes` | `deny`, `reject`, `no` |
+
+The native presentation must choose the prompt and decision labels according to
+the user's language; these are equivalent labels for the same internal
+`OwnerDecision::Allow`/`Deny`. Text recognition accepts both supported languages
+without guessing intent from longer sentences, fuzzy spelling or model translation.
+An otherwise valid word without authenticated owner, current proposal correlation
+and observed sent delivery cannot create a grant. Additional languages require an
+explicit, reviewed label mapping and corresponding behavior tests. Native rendering
+and user-language selection remain part of the pending native-adapter slice.
 
 A proposal stores the configured timezone; requests cannot choose it. Acceptance
 uses time sampled after acquiring the journal write transaction, not message

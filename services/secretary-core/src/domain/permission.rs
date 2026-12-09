@@ -274,8 +274,8 @@ impl OwnerReply {
             return Err(invalid());
         }
         match self.text.trim().to_lowercase().as_str() {
-            "setuju" => Ok(OwnerDecision::Allow),
-            "tidak" => Ok(OwnerDecision::Deny),
+            "setuju" | "allow" | "approve" | "yes" => Ok(OwnerDecision::Allow),
+            "tidak" | "deny" | "reject" | "no" => Ok(OwnerDecision::Deny),
             _ => Err(CoreError(
                 ErrorKind::InvalidInput,
                 "permission_decision_unrecognized",

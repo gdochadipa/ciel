@@ -293,7 +293,6 @@ async fn foreign_group_account_and_non_decision_text_never_create_a_grant() {
         "tidak setuju",
         "> setuju",
         "setuju nanti",
-        "approve",
         "/approve fake allow-always",
         "",
     ] {
@@ -952,4 +951,112 @@ async fn a_late_unquoted_reply_to_a_resolved_summary_cannot_approve_a_later_prop
         .await;
         assert_eq!(current["outcome"], "accepted");
     }
+}
+
+#[tokio::test]
+async fn indonesian_and_english_decision_labels_share_outcomes_without_changing_replay_identity() {
+    for (label, outcome) in [
+        ("setuju", "accepted"),
+        ("allow", "accepted"),
+        ("approve", "accepted"),
+        ("yes", "accepted"),
+        ("tidak", "denied"),
+        ("deny", "denied"),
+        ("reject", "denied"),
+        ("no", "denied"),
+    ] {
+        let fixture = Fixture::new("2024-01-01T00:00:00Z", "UTC").await;
+        let proposal = fixture.propose("localized", false, false).await;
+        fixture.delivered(&proposal, "summary", "sent").await;
+        let reply = Fixture::reply(
+            "decision",
+            Some("summary"),
+            &format!("  {}\n", label.to_uppercase()),
+        );
+        let receipt = execute(&fixture.bus, reply.clone()).await;
+        assert_eq!(receipt["outcome"], outcome, "{label}");
+        assert_eq!(
+            receipt["decision"],
+            if outcome == "accepted" {
+                "allow"
+            } else {
+                "deny"
+            }
+        );
+        assert_eq!(execute(&fixture.bus, reply.clone()).await, receipt);
+        let mut changed = reply;
+        changed["text"] = json!(label);
+        rejected(&fixture.bus, changed, "operation_conflict").await;
+        let permission = fixture.status().await;
+        assert_eq!(
+            permission["status"],
+            if outcome == "accepted" {
+                "active"
+            } else {
+                "not_granted"
+            }
+        );
+    }
+}
+
+#[tokio::test]
+async fn localized_decisions_still_need_exact_text_owner_delivery_and_current_correlation() {
+    let fixture = Fixture::new("2024-01-01T00:00:00Z", "UTC").await;
+    let first = fixture.propose("first", false, false).await;
+    fixture.delivered(&first, "old-summary", "sent").await;
+    for text in [
+        "do not allow",
+        "not approved",
+        "> allow",
+        "allow please",
+        "yes, but",
+        "deny or allow",
+        "denny",
+        "allow\u{200b}",
+        "ａｌｌｏｗ",
+    ] {
+        rejected(
+            &fixture.bus,
+            Fixture::reply("not-a-decision", Some("old-summary"), text),
+            "permission_decision_unrecognized",
+        )
+        .await;
+    }
+    let second = fixture.propose("second", false, true).await;
+    fixture
+        .delivered(&second, "unobserved-summary", "unknown")
+        .await;
+    assert_eq!(
+        execute(
+            &fixture.bus,
+            Fixture::reply("unknown-delivery", None, "yes")
+        )
+        .await["outcome"],
+        "ambiguous"
+    );
+    fixture.delivered(&second, "new-summary", "sent").await;
+    let mut foreign = Fixture::reply("foreign", Some("new-summary"), "approve");
+    foreign["sender"] = json!("another-owner");
+    rejected(&fixture.bus, foreign, "permission_owner_required").await;
+    assert_eq!(
+        execute(
+            &fixture.bus,
+            Fixture::reply("old-card", Some("old-summary"), "allow")
+        )
+        .await["outcome"],
+        "stale"
+    );
+    assert_eq!(
+        execute(&fixture.bus, Fixture::reply("unquoted", None, "allow")).await["outcome"],
+        "ambiguous"
+    );
+    assert_eq!(fixture.status().await["status"], "not_granted");
+    assert_eq!(
+        execute(
+            &fixture.bus,
+            Fixture::reply("current", Some("new-summary"), "approve")
+        )
+        .await["outcome"],
+        "accepted"
+    );
 }
