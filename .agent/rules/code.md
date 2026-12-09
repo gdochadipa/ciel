@@ -19,6 +19,30 @@ are in [fsm.md](fsm.md), [memory.md](memory.md) and [processing.md](processing.m
 - Validate external inputs at boundaries. Propagate explicit errors. A default
   must be defined by the contract; fallback values must not conceal failures.
 
+## Readability: structure before explanation
+
+- A reader must be able to follow the normal path from names and control flow.
+  Judge readability by responsibilities, dependency direction, cohesive functions
+  and consistent naming; comment count and formatting alone are not evidence.
+- Keep routing separate from catalog/projection work and mutation orchestration.
+  Separate validation, decision, persistence and provider effects at their owning
+  layers. Extract a helper when it names a real phase, shared rule or responsibility.
+- Prefer the smallest concrete design that solves the current problem. Introduce
+  a type or interface when it protects a real invariant or variation, rather than
+  mechanically applying a design pattern. Avoid pass-through wrappers and generic
+  helper/manager modules that make the reader navigate more without hiding complexity.
+- Use domain names consistently: operation, preview, approval, task and outcome.
+  Rust uses snake_case for functions/bindings and PascalCase for types; TypeScript
+  uses camelCase for functions/bindings and PascalCase for types. Name booleans as
+  predicates and functions by their effect. Internal names should express intent.
+- Name the command bus `bus`, an operation's FSM value `state`, its persisted ID
+  `operation_id`/`operationId`, and an approval request `approval`/`decision` as
+  appropriate. Avoid ambiguous single-letter bindings outside trivial iterators.
+  Existing wire/SQLite fields keep their compatibility contract.
+- Read a changed function without its comments during review. If its sequence or
+  responsibility is still unclear, improve the structure or names before adding
+  prose. Comments explain external contracts, constraints and non-obvious reasons.
+
 ## Comments and compatibility
 
 - Use English for code, comments and technical rules. Use names and types to

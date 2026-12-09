@@ -1,4 +1,5 @@
 pub mod bus;
+mod catalog;
 pub mod commands;
 pub mod documents;
 pub mod grids;

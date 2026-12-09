@@ -336,7 +336,6 @@ impl CommandBus {
         {
             return Err(CoreError(ErrorKind::Forbidden, "readonly_profile"));
         }
-        let writes_enabled = self.writes.as_ref().is_some_and(|writes| writes.enabled);
         match command {
             Command::Setup(_)
             | Command::Cleanup(_)
@@ -345,64 +344,15 @@ impl CommandBus {
                 unreachable!("task commands routed above")
             }
 
-            Command::DocsList => {
-                let documents = self
-                    .registry
-                    .documents
-                    .iter()
-                    .filter(|document| document.readable)
-                    .map(|document| {
-                        json!({
-                            "document": document.alias,
-                            "id": document.id,
-                            "readable": true,
-                            "writable": document.writable && writes_enabled,
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                Ok(json!({
-                    "documents": documents,
-                    "mapping_version": self.registry.version,
-                }))
-            }
+            Command::DocsList => Ok(super::catalog::list_documents(self)),
             Command::DocsDescribe(p) => super::documents::describe(self, &p.document).await,
             Command::DocsRead(p) => super::documents::read(self, p).await,
             Command::DocsSummary(p) => super::documents::summary_context(self, p).await,
             Command::DocsSummaryMany(p) => super::documents::summary_selected(self, p).await,
             Command::DocsSearch(p) => super::documents::search(self, p).await,
-            Command::List => {
-                let spreadsheets = self
-                    .registry
-                    .spreadsheets
-                    .iter()
-                    .filter(|spreadsheet| spreadsheet.readable)
-                    .map(|spreadsheet| {
-                        json!({
-                            "spreadsheet": spreadsheet.alias,
-                            "id": spreadsheet.id,
-                            "readable": true,
-                            "create_tabs": spreadsheet.create_tabs && writes_enabled,
-                            "writable": writes_enabled && spreadsheet.views.iter()
-                                .any(|view| view.structured() || view.writable_range.is_some()),
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                Ok(json!({
-                    "spreadsheets": spreadsheets,
-                    "mapping_version": self.registry.version,
-                }))
-            }
+            Command::List => Ok(super::catalog::list_spreadsheets(self)),
             Command::Describe(request) => {
-                let spreadsheet = self.registry.lookup(&request.spreadsheet)?;
-                Ok(json!({
-                    "spreadsheet": spreadsheet.alias,
-                    "id": spreadsheet.id,
-                    "mapping_version": self.registry.version,
-                    "views": spreadsheet.views,
-                    "create_tabs": spreadsheet.create_tabs && writes_enabled,
-                    "writable": writes_enabled && spreadsheet.views.iter()
-                        .any(|view| view.structured() || view.writable_range.is_some()),
-                }))
+                super::catalog::describe_spreadsheet(self, &request.spreadsheet)
             }
             Command::Read(p) => read(self, &p.spreadsheet, &p.view, None, p.limit, p.cursor).await,
             Command::SheetSummary(p) => super::sheets_summary::summary(self, p).await,
