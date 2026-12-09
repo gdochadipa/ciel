@@ -3,6 +3,7 @@ mod catalog;
 pub mod commands;
 pub mod documents;
 pub mod grids;
+pub mod permissions;
 pub mod ports;
 pub mod read_budget;
 pub mod setup;
