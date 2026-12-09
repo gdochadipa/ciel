@@ -140,7 +140,8 @@ test('fast Core acknowledgement releases the bridge deadline on success and refu
    expect(exit).toBe(0);
   } finally {
    if(deadline!==undefined)clearTimeout(deadline);
-   child.kill();await child.exited;
+   child.kill();
+   await child.exited;
    await new Response(child.stderr).text();
   }
  }
