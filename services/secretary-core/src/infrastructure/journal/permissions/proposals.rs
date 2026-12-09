@@ -74,12 +74,15 @@ impl JournalPermissions {
             ));
         }
         if let Some(pending) = pending {
-            sqlx::query("UPDATE permission_proposals SET state='cancelled',resolved_at=? WHERE proposal_id=?")
-.bind(now)
-.bind(&pending)
-.execute(&mut **tx)
-.await
-.map_err(|_|storage())?;
+            sqlx::query(
+                "UPDATE permission_proposals SET state='cancelled',resolved_at=?
+                 WHERE proposal_id=?",
+            )
+            .bind(now)
+            .bind(&pending)
+            .execute(&mut **tx)
+            .await
+            .map_err(|_| storage())?;
         }
         let requires_reply: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM permission_proposals WHERE conversation_key=?)",
