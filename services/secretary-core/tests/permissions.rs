@@ -1183,3 +1183,94 @@ async fn an_abandoned_permission_transaction_retains_journal_ownership_and_rolls
     assert_eq!(restored["status"], "not_granted");
     assert!(restored["grant"].is_null());
 }
+
+#[tokio::test]
+async fn proposal_inspection_preserves_delivery_evidence_and_never_renews_or_decides() {
+    let fixture = Fixture::new("2024-01-01T00:00:00Z", "UTC").await;
+    let proposal = fixture.propose("inspectable", false, false).await;
+    let status = json!({"action":"inspect_proposal","proposal_id":proposal["proposal_id"]});
+    let before = execute(&fixture.bus, status.clone()).await;
+    assert_eq!(before["proposal"], proposal);
+    assert_eq!(before["state"], "pending");
+    assert_eq!(before["deliveries"], json!([]));
+    fixture.delivered(&proposal, "prepared", "unknown").await;
+    fixture.delivered(&proposal, "summary", "sent").await;
+    let delivered = execute(&fixture.bus, status.clone()).await;
+    assert_eq!(delivered["proposal"], proposal);
+    assert_eq!(delivered["deliveries"].as_array().unwrap().len(), 2);
+    assert_eq!(fixture.status().await["status"], "not_granted");
+    execute(
+        &fixture.bus,
+        Fixture::reply("owner-reply", Some("summary"), "allow"),
+    )
+    .await;
+    let accepted = execute(&fixture.bus, status).await;
+    assert_eq!(accepted["state"], "accepted");
+    assert_eq!(accepted["proposal"], proposal);
+    assert_eq!(accepted["deliveries"], delivered["deliveries"]);
+}
+
+#[tokio::test]
+async fn only_one_delivery_preparation_is_claimed_and_it_is_not_sent_evidence() {
+    let fixture = Fixture::new("2024-01-01T00:00:00Z", "UTC").await;
+    let proposal = fixture.propose("prepared-once", false, false).await;
+    let prepare = json!({"action":"prepare_delivery","proposal_id":proposal["proposal_id"]});
+    let (one, two) = tokio::join!(
+        execute(&fixture.bus, prepare.clone()),
+        execute(&fixture.bus, prepare.clone())
+    );
+    let mut claims = vec![
+        one["claimed"].as_bool().unwrap(),
+        two["claimed"].as_bool().unwrap(),
+    ];
+    claims.sort();
+    assert_eq!(claims, vec![false, true]);
+    let status = execute(
+        &fixture.bus,
+        json!({"action":"inspect_proposal","proposal_id":proposal["proposal_id"]}),
+    )
+    .await;
+    assert_eq!(status["deliveries"].as_array().unwrap().len(), 1);
+    assert_eq!(status["deliveries"][0]["state"], "unknown");
+    assert!(status["deliveries"][0]["message_id"].is_null());
+    let no_send = execute(&fixture.bus, Fixture::reply("unobserved", None, "allow")).await;
+    assert_eq!(no_send["outcome"], "ambiguous");
+    assert_eq!(fixture.status().await["status"], "not_granted");
+    let Fixture {
+        directory,
+        bus,
+        clock,
+        ..
+    } = fixture;
+    drop(bus);
+    let journal = Journal::open_permission_bound(directory.path(), &binding())
+        .await
+        .unwrap();
+    let authority = PermissionAuthority::new(journal.permission_ledger(binding()).unwrap(), "UTC")
+        .unwrap()
+        .with_clock(move || clock.load(Ordering::SeqCst));
+    let bus = CommandBus::new_permissions(authority);
+    assert_eq!(execute(&bus, prepare).await, json!({"claimed":false}));
+}
+
+#[tokio::test]
+async fn expired_delivery_preparation_does_not_claim_or_send() {
+    let fixture = Fixture::new("2024-01-01T00:00:00Z", "UTC").await;
+    let proposed = fixture.propose("expires", false, false).await;
+    fixture
+        .clock
+        .store(proposed["expires_at"].as_i64().unwrap(), Ordering::SeqCst);
+    rejected(
+        &fixture.bus,
+        json!({"action":"prepare_delivery","proposal_id":proposed["proposal_id"]}),
+        "permission_proposal_expired",
+    )
+    .await;
+    let status = execute(
+        &fixture.bus,
+        json!({"action":"inspect_proposal","proposal_id":proposed["proposal_id"]}),
+    )
+    .await;
+    assert_eq!(status["deliveries"], json!([]));
+    assert_eq!(fixture.status().await["status"], "not_granted");
+}

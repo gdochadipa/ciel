@@ -90,6 +90,11 @@ pub trait PermissionTransaction: Send {
         &'a mut self,
         delivery: &'a DeliveryReceipt,
     ) -> PortFuture<'a, Result<bool, CoreError>>;
+    /// At most sixteen immutable delivery records, ordered by delivery ID.
+    fn delivery_history<'a>(
+        &'a mut self,
+        proposal: &'a Proposal,
+    ) -> PortFuture<'a, Result<Vec<DeliveryReceipt>, CoreError>>;
     fn delivery_count<'a>(
         &'a mut self,
         proposal_id: &'a str,

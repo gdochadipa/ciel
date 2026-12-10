@@ -200,3 +200,5 @@ export {createNativeTaskClient,createMemoryNativeTaskClient} from "./task-native
 export {bindNativeSessionInvocation,registerNativeSessionLifecycle} from './native-lifecycle.js';
 
 export {registerNativeTaskLifecycle,withNativeTaskLifecycle} from './task-lifecycle.js';
+export {NativePermissionConversation,registerNativePermissionConversation} from './permission-conversation/index.js';
+export {PermissionControllerError} from './permission-conversation/protocol.js';

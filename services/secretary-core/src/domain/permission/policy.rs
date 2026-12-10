@@ -115,6 +115,33 @@ impl ProposalRequest {
     }
 }
 impl Proposal {
+    pub(crate) fn delivery_preparation(
+        &self,
+        state: ProposalState,
+        now: i64,
+    ) -> Result<DeliveryReceipt, CoreError> {
+        if now >= self.expires_at {
+            return Err(CoreError(
+                ErrorKind::Conflict,
+                "permission_proposal_expired",
+            ));
+        }
+        let delivery = DeliveryReceipt {
+            delivery_id: format!(
+                "prepare-{}",
+                request_digest("ciel.permission.prepare.v1", &self.proposal_id)
+            ),
+            proposal_id: self.proposal_id.clone(),
+            route: self.request.route.clone(),
+            scope_digest: self.scope_digest.clone(),
+            proposal_digest: self.proposal_digest.clone(),
+            state: DeliveryState::Unknown,
+            message_id: None,
+        };
+        delivery.authorize(self, state)?;
+        Ok(delivery)
+    }
+
     pub(crate) fn replacement(
         &self,
         replace_pending: bool,

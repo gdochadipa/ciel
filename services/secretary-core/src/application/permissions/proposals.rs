@@ -3,6 +3,34 @@ use crate::domain::permission::{request_digest, DeliveryReceipt, ProposalRequest
 use serde_json::json;
 
 impl PermissionAuthority {
+    pub(super) async fn prepare_delivery(
+        &self,
+        transaction: &mut dyn PermissionTransaction,
+        id: &str,
+        now: i64,
+    ) -> Result<Value, CoreError> {
+        let (proposal, state) = transaction.proposal(id).await?;
+        let deliveries = transaction.delivery_history(&proposal).await?;
+        if !deliveries.is_empty() {
+            return Ok(json!({"claimed":false}));
+        }
+        let prepared = proposal.delivery_preparation(state, now)?;
+        transaction
+            .persist(PermissionUpdate::Delivered(&prepared), now)
+            .await?;
+        Ok(json!({"claimed":true,"delivery":prepared}))
+    }
+
+    pub(super) async fn inspect_proposal(
+        &self,
+        transaction: &mut dyn PermissionTransaction,
+        id: &str,
+    ) -> Result<Value, CoreError> {
+        let (proposal, state) = transaction.proposal(id).await?;
+        let deliveries = transaction.delivery_history(&proposal).await?;
+        Ok(json!({"proposal":proposal,"state":state,"deliveries":deliveries}))
+    }
+
     pub(super) async fn propose(
         &self,
         transaction: &mut dyn PermissionTransaction,

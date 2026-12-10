@@ -61,36 +61,51 @@ pub(super) async fn reply_evidence(
         "permission_proposal_not_found",
     ))?;
     let (proposed, state) = proposal(tx, &id).await?;
-    let deliveries = sqlx::query(
-        "SELECT * FROM permission_deliveries WHERE proposal_id=? AND state='sent' LIMIT ?",
-    )
-    .bind(&id)
-    .bind(MAX_DELIVERIES + 1)
-    .fetch_all(&mut **tx)
-    .await
-    .map_err(|_| storage())?;
-    if deliveries.len() > MAX_DELIVERIES as usize {
-        return Err(storage());
-    }
-    let mut sent_deliveries = Vec::with_capacity(deliveries.len());
-    for row in deliveries {
-        let delivered: DeliveryReceipt = decode(row.get("body"))?;
-        if !delivered.matches(&proposed)
-            || delivered.state != DeliveryState::Sent
-            || delivered.message_id.as_ref().is_none_or(|s| s.is_empty())
-            || delivered.message_id != row.get::<Option<String>, _>("message_id")
-            || delivered.route.key() != row.get::<String, _>("conversation_key")
-        {
-            return Err(storage());
-        }
-        sent_deliveries.push(delivered);
-    }
+    let sent_deliveries = read_deliveries(tx, &proposed, true).await?;
     Ok(ReplyEvidence {
         proposal: proposed,
         state,
         sent_deliveries,
     })
 }
+pub(super) async fn read_deliveries(
+    tx: &mut Transaction<'_, Sqlite>,
+    proposed: &Proposal,
+    sent_only: bool,
+) -> Result<Vec<DeliveryReceipt>, CoreError> {
+    let query = if sent_only {
+        "SELECT * FROM permission_deliveries WHERE proposal_id=? AND state='sent' ORDER BY delivery_id LIMIT ?"
+    } else {
+        "SELECT * FROM permission_deliveries WHERE proposal_id=? ORDER BY delivery_id LIMIT ?"
+    };
+    let rows = sqlx::query(query)
+        .bind(&proposed.proposal_id)
+        .bind(MAX_DELIVERIES + 1)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(|_| storage())?;
+    if rows.len() > MAX_DELIVERIES as usize {
+        return Err(storage());
+    }
+    rows.into_iter()
+        .map(|row| {
+            let delivered: DeliveryReceipt = decode(row.get("body"))?;
+            delivered.validate().map_err(|_| storage())?;
+            let state: DeliveryState = serde_json::from_value(json!(row.get::<String, _>("state")))
+                .map_err(|_| storage())?;
+            if !delivered.matches(proposed)
+                || delivered.state != state
+                || delivered.delivery_id != row.get::<String, _>("delivery_id")
+                || delivered.message_id != row.get::<Option<String>, _>("message_id")
+                || delivered.route.key() != row.get::<String, _>("conversation_key")
+            {
+                return Err(storage());
+            }
+            Ok(delivered)
+        })
+        .collect()
+}
+
 pub(super) async fn save_decision(
     tx: &mut Transaction<'_, Sqlite>,
     receipt: &DecisionReceipt,

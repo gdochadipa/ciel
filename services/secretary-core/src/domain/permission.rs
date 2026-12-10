@@ -301,6 +301,8 @@ pub enum PermissionCommand {
     Delivery(DeliveryReceipt),
     Decide(OwnerReply),
     Inspect { resource_id: String },
+    InspectProposal { proposal_id: String },
+    PrepareDelivery { proposal_id: String },
     Revoke { resource_id: String },
 }
 
