@@ -1060,3 +1060,126 @@ async fn localized_decisions_still_need_exact_text_owner_delivery_and_current_co
         "accepted"
     );
 }
+
+#[tokio::test]
+async fn failed_principal_rebinding_rolls_back_revocation_head_and_pending_proposal() {
+    use sqlx::{Connection, Executor};
+    let fixture = Fixture::new("2024-01-01T00:00:00Z", "UTC").await;
+    let first = fixture.propose("first", false, false).await;
+    fixture.delivered(&first, "first-summary", "sent").await;
+    execute(
+        &fixture.bus,
+        Fixture::reply("first-reply", Some("first-summary"), "allow"),
+    )
+    .await;
+    let original = fixture.status().await;
+    let pending = fixture.propose("renewal", true, false).await;
+    fixture.delivered(&pending, "renewal-summary", "sent").await;
+    let mut connection = sqlx::SqliteConnection::connect_with(
+        &sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(fixture.directory.path().join("secretary.sqlite3")),
+    )
+    .await
+    .unwrap();
+    connection.execute("CREATE TRIGGER fail_registration BEFORE INSERT ON audit WHEN NEW.event='permission_resource_registered' BEGIN SELECT RAISE(ABORT,'synthetic'); END").await.unwrap();
+    let registration = json!({"action":"register","resource":{"physical_id":"sheet","principal":"changed-service","alias":"money","display_name":"Money"}});
+    rejected(&fixture.bus, registration, "journal_unavailable").await;
+    assert_eq!(fixture.status().await, original);
+    connection
+        .execute("DROP TRIGGER fail_registration")
+        .await
+        .unwrap();
+    let renewed = execute(
+        &fixture.bus,
+        Fixture::reply("renewal-reply", Some("renewal-summary"), "allow"),
+    )
+    .await;
+    assert_eq!(renewed["outcome"], "accepted");
+    assert_eq!(
+        fixture.status().await["grant"]["renewed_from"],
+        original["grant"]["grant_id"]
+    );
+}
+
+#[tokio::test]
+async fn concurrent_principal_rebinding_and_owner_reply_never_leave_old_principal_authority_active()
+{
+    let fixture = Fixture::new("2024-01-01T00:00:00Z", "UTC").await;
+    let proposal = fixture.propose("first", false, false).await;
+    fixture.delivered(&proposal, "summary", "sent").await;
+    let registration = json!({"action":"register","resource":{"physical_id":"sheet","principal":"changed-service","alias":"money","display_name":"Money"}});
+    let (rebound, receipt) = tokio::join!(
+        execute(&fixture.bus, registration),
+        execute(
+            &fixture.bus,
+            Fixture::reply("concurrent-reply", Some("summary"), "allow")
+        )
+    );
+    assert_eq!(rebound["resource_id"], fixture.resource["resource_id"]);
+    assert_eq!(rebound["epoch"], 1);
+    assert!(matches!(
+        receipt["outcome"].as_str(),
+        Some("accepted" | "stale")
+    ));
+    let current = fixture.status().await;
+    assert_eq!(current["status"], "revoked");
+    assert_eq!(
+        current["resource"]["definition"]["principal"],
+        "changed-service"
+    );
+    assert!(current["grant"].is_null());
+}
+
+#[tokio::test]
+async fn an_abandoned_permission_transaction_retains_journal_ownership_and_rolls_back() {
+    use secretary_core::application::permissions::{PermissionLedger, PermissionUpdate};
+    let directory = tempfile::tempdir().unwrap();
+    let journal = Journal::open_permission_bound(directory.path(), &binding())
+        .await
+        .unwrap();
+    let ledger = journal.permission_ledger(binding()).unwrap();
+    let bus = CommandBus::new_permissions(
+        PermissionAuthority::new(journal.permission_ledger(binding()).unwrap(), "UTC").unwrap(),
+    );
+    let resource = execute(
+        &bus,
+        json!({"action":"register","resource":{
+            "physical_id":"sheet","principal":"service","alias":"money","display_name":"Money"
+        }}),
+    )
+    .await;
+    let mut transaction = ledger.begin().await.unwrap();
+    let now = transaction.last_observed_at();
+    drop(bus);
+    drop(journal);
+    drop(ledger);
+    assert_eq!(
+        Journal::open(directory.path()).await.err().unwrap().1,
+        "journal_unavailable"
+    );
+    transaction
+        .persist(
+            PermissionUpdate::Revoked {
+                resource_id: resource["resource_id"].as_str().unwrap(),
+                epoch: 1,
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    drop(transaction);
+    let journal = Journal::open_permission_bound(directory.path(), &binding())
+        .await
+        .unwrap();
+    let bus = CommandBus::new_permissions(
+        PermissionAuthority::new(journal.permission_ledger(binding()).unwrap(), "UTC").unwrap(),
+    );
+    let restored = execute(
+        &bus,
+        json!({"action":"inspect","resource_id":resource["resource_id"]}),
+    )
+    .await;
+    assert_eq!(restored["resource"], resource);
+    assert_eq!(restored["status"], "not_granted");
+    assert!(restored["grant"].is_null());
+}

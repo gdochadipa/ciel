@@ -11,6 +11,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeSet;
 
+mod policy;
+pub(crate) use policy::{validate_clock, MAX_DELIVERIES};
+
 pub const PROPOSAL_SECONDS: i64 = 86_400;
 pub const GRANT_MONTHS: u32 = 3;
 

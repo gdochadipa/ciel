@@ -14,6 +14,16 @@ implements the application port. `PermissionAuthority::new(ledger, timezone)` us
 Core time and a configured IANA owner timezone. `CommandBus::new_permissions`
 composes this controller without a provider client or mutation coordinator.
 
+`PermissionLedger::begin` returns a permission-specific transaction after obtaining
+write ownership and validating the persisted binding/schema. The application then
+samples Core time, loads current facts, invokes domain policy, persists named
+`PermissionUpdate` effects and commits once. Dropping an unfinished transaction
+rolls it back; the adapter retains journal ownership through its lifetime.
+Domain code owns renewal, replacement, principal-change revocation, correlation,
+calendar/grant construction and clock policy. SQLite owns queries, row integrity,
+serialization and atomic persistence. The transactional storage interface is for
+trusted application code, never a model-facing repository or authorization API.
+
 `Command::Permission` accepts a closed `PermissionCommand` shape. Existing HTTP
 and model-tool decoders do not expose it; legacy buses reject it. The permission
 bus rejects source reads, mutation, task, setup and legacy approval commands.

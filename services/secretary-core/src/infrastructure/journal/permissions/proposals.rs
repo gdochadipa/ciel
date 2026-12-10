@@ -1,194 +1,136 @@
 use super::*;
-impl JournalPermissions {
-    pub(super) async fn propose(
-        &self,
-        tx: &mut Transaction<'_, Sqlite>,
-        mut request: ProposalRequest,
-        now: i64,
-        timezone: &str,
-    ) -> Result<Value, CoreError> {
-        request.route.validate()?;
-        request.scope.validate()?;
-        request.scope.canonicalize();
-        if !crate::domain::write_model::valid_id(&request.request_id)
-            || !crate::domain::write_model::valid_id(&request.resource_id)
-        {
-            return Err(invalid());
-        }
-        grant_expiry(now, timezone)?;
-        let request_hash = request_digest("ciel.permission.propose.v1", &request);
-        let existing: Option<String> = sqlx::query_scalar(
-            "SELECT request_digest FROM permission_proposals WHERE proposal_id=?",
-        )
-        .bind(&request.request_id)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(|_| storage())?;
-        if let Some(existing) = existing {
-            if existing != request_hash {
-                return Err(conflict());
-            }
-            return Ok(json!(proposal(tx, &request.request_id).await?.0));
-        }
-        let current = resource(tx, &request.resource_id, &self.binding).await?;
-        let previous = head(tx, &request.resource_id).await?;
-        let scope_hash = scope_digest(&self.binding, &current, &request.scope);
-        if request.renew
-            && previous.as_ref().is_none_or(|grant| {
-                grant.resource.epoch != current.epoch || grant.scope_digest != scope_hash
-            })
-        {
-            return Err(CoreError(
-                ErrorKind::Conflict,
-                "permission_renewal_scope_mismatch",
-            ));
-        }
-        let route_key = request.route.key();
-        sqlx::query(
-            "UPDATE permission_proposals
-                SET state='expired',resolved_at=?
-                WHERE conversation_key=?
-                AND state='pending'
-                AND json_extract(body,'$.expires_at')<=?",
-        )
-        .bind(now)
-        .bind(&route_key)
-        .bind(now)
+
+pub(super) async fn replay_proposal(
+    tx: &mut Transaction<'_, Sqlite>,
+    id: &str,
+    digest: &str,
+) -> Result<Option<Proposal>, CoreError> {
+    let existing: Option<String> =
+        sqlx::query_scalar("SELECT request_digest FROM permission_proposals WHERE proposal_id=?")
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(|_| storage())?;
+    match existing {
+        Some(existing) if existing != digest => Err(conflict()),
+        Some(_) => proposal(tx, id).await.map(|(proposal, _)| Some(proposal)),
+        None => Ok(None),
+    }
+}
+pub(super) async fn history(
+    tx: &mut Transaction<'_, Sqlite>,
+    route: &PrivateRoute,
+) -> Result<ProposalHistory, CoreError> {
+    let key = route.key();
+    let pending: Option<String> = sqlx::query_scalar(
+        "SELECT proposal_id FROM permission_proposals WHERE conversation_key=? AND state='pending'",
+    )
+    .bind(&key)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|_| storage())?;
+    let pending = match pending {
+        Some(id) => Some(proposal(tx, &id).await?.0),
+        None => None,
+    };
+    let has_predecessor = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM permission_proposals WHERE conversation_key=?)",
+    )
+    .bind(&key)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|_| storage())?;
+    let next_sequence = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(sequence),0)+1 FROM permission_proposals WHERE conversation_key=?",
+    )
+    .bind(&key)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|_| storage())?;
+    Ok(ProposalHistory {
+        pending,
+        has_predecessor,
+        next_sequence,
+    })
+}
+pub(super) async fn resolve(
+    tx: &mut Transaction<'_, Sqlite>,
+    id: &str,
+    state: ProposalState,
+    now: i64,
+) -> Result<(), CoreError> {
+    sqlx::query("UPDATE permission_proposals SET state=?,resolved_at=? WHERE proposal_id=? AND state='pending'")
+        .bind(state.as_str()).bind(now).bind(id).execute(&mut **tx).await.map_err(|_| storage())?;
+    Ok(())
+}
+pub(super) async fn save_proposal(
+    tx: &mut Transaction<'_, Sqlite>,
+    proposed: &Proposal,
+    sequence: i64,
+    now: i64,
+) -> Result<(), CoreError> {
+    sqlx::query("INSERT INTO permission_proposals VALUES(?,?,?,?,?,?,?,'pending',NULL)")
+        .bind(&proposed.proposal_id)
+        .bind(&proposed.resource.resource_id)
+        .bind(proposed.request.route.key())
+        .bind(sequence)
+        .bind(request_digest(
+            "ciel.permission.propose.v1",
+            &proposed.request,
+        ))
+        .bind(&proposed.proposal_digest)
+        .bind(encode(proposed)?)
         .execute(&mut **tx)
         .await
         .map_err(|_| storage())?;
-        let pending: Option<String> = sqlx::query_scalar(
-            "SELECT proposal_id
-                FROM permission_proposals
-                WHERE conversation_key=?
-                AND state='pending'",
-        )
-        .bind(&route_key)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(|_| storage())?;
-        if pending.is_some() && !request.replace_pending {
-            return Err(CoreError(
-                ErrorKind::Conflict,
-                "permission_proposal_pending",
-            ));
-        }
-        if let Some(pending) = pending {
-            sqlx::query(
-                "UPDATE permission_proposals SET state='cancelled',resolved_at=?
-                 WHERE proposal_id=?",
-            )
-            .bind(now)
-            .bind(&pending)
-            .execute(&mut **tx)
-            .await
-            .map_err(|_| storage())?;
-        }
-        let requires_reply: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM permission_proposals WHERE conversation_key=?)",
-        )
-        .bind(&route_key)
-        .fetch_one(&mut **tx)
-        .await
-        .map_err(|_| storage())?;
-        let sequence: i64 = sqlx::query_scalar(
-            "SELECT COALESCE(MAX(sequence),0)+1 FROM permission_proposals WHERE conversation_key=?",
-        )
-        .bind(&route_key)
-        .fetch_one(&mut **tx)
-        .await
-        .map_err(|_| storage())?;
-        let mut proposed = Proposal {
-            timezone: timezone.into(),
-            proposal_id: request.request_id.clone(),
-            resource: current,
-            request,
-            scope_digest: scope_hash,
-            proposal_digest: String::new(),
-            created_at: now,
-            expires_at: now.checked_add(PROPOSAL_SECONDS).ok_or_else(invalid)?,
-            expected_head: previous.map(|g| g.grant_id),
-            requires_reply,
-        };
-        proposed.proposal_digest = proposed.seal();
-        sqlx::query("INSERT INTO permission_proposals VALUES(?,?,?,?,?,?,?,'pending',NULL)")
-            .bind(&proposed.proposal_id)
-            .bind(&proposed.resource.resource_id)
-            .bind(route_key)
-            .bind(sequence)
-            .bind(request_hash)
-            .bind(&proposed.proposal_digest)
-            .bind(encode(&proposed)?)
-            .execute(&mut **tx)
-            .await
-            .map_err(|_| storage())?;
-        audit(tx, &proposed.proposal_id, "permission_proposed", now).await?;
-        Ok(json!(proposed))
-    }
-    pub(super) async fn delivery(
-        &self,
-        tx: &mut Transaction<'_, Sqlite>,
-        delivery: DeliveryReceipt,
-    ) -> Result<Value, CoreError> {
-        delivery.route.validate()?;
-        if !crate::domain::write_model::valid_id(&delivery.delivery_id)
-            || delivery
-                .message_id
-                .as_ref()
-                .is_some_and(|s| s.is_empty() || s.len() > 256 || s.chars().any(char::is_control))
-            || (delivery.state == DeliveryState::Sent && delivery.message_id.is_none())
-        {
-            return Err(invalid());
-        }
-        let body = encode(&delivery)?;
-        let existing: Option<String> =
-            sqlx::query_scalar("SELECT body FROM permission_deliveries WHERE delivery_id=?")
-                .bind(&delivery.delivery_id)
-                .fetch_optional(&mut **tx)
-                .await
-                .map_err(|_| storage())?;
-        if let Some(existing) = existing {
-            return if existing == body {
-                Ok(json!(delivery))
-            } else {
-                Err(conflict())
-            };
-        }
-        let count: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM permission_deliveries WHERE proposal_id=?")
-                .bind(&delivery.proposal_id)
-                .fetch_one(&mut **tx)
-                .await
-                .map_err(|_| storage())?;
-        if count >= MAX_DELIVERIES {
-            return Err(CoreError(ErrorKind::Conflict, "permission_delivery_limit"));
-        }
-        let (proposed, state) = proposal(tx, &delivery.proposal_id).await?;
-        if state != ProposalState::Pending
-            || delivery.route != proposed.request.route
-            || delivery.scope_digest != proposed.scope_digest
-            || delivery.proposal_digest != proposed.proposal_digest
-        {
-            return Err(CoreError(
-                ErrorKind::Conflict,
-                "permission_delivery_mismatch",
-            ));
-        }
-        let state = match delivery.state {
-            DeliveryState::Sent => "sent",
-            DeliveryState::Unknown => "unknown",
-            DeliveryState::Failed => "failed",
-        };
-        sqlx::query("INSERT INTO permission_deliveries VALUES(?,?,?,?,?,?)")
+    audit(tx, &proposed.proposal_id, "permission_proposed", now).await?;
+    Ok(())
+}
+pub(super) async fn replay_delivery(
+    tx: &mut Transaction<'_, Sqlite>,
+    delivery: &DeliveryReceipt,
+) -> Result<bool, CoreError> {
+    let body = encode(delivery)?;
+    let existing: Option<String> =
+        sqlx::query_scalar("SELECT body FROM permission_deliveries WHERE delivery_id=?")
             .bind(&delivery.delivery_id)
-            .bind(&delivery.proposal_id)
-            .bind(delivery.route.key())
-            .bind(&delivery.message_id)
-            .bind(state)
-            .bind(body)
-            .execute(&mut **tx)
+            .fetch_optional(&mut **tx)
             .await
             .map_err(|_| storage())?;
-        Ok(json!(delivery))
+    match existing {
+        Some(existing) if existing != body => Err(conflict()),
+        Some(_) => Ok(true),
+        None => Ok(false),
     }
+}
+pub(super) async fn delivery_count(
+    tx: &mut Transaction<'_, Sqlite>,
+    id: &str,
+) -> Result<i64, CoreError> {
+    sqlx::query_scalar("SELECT COUNT(*) FROM permission_deliveries WHERE proposal_id=?")
+        .bind(id)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(|_| storage())
+}
+pub(super) async fn save_delivery(
+    tx: &mut Transaction<'_, Sqlite>,
+    delivery: &DeliveryReceipt,
+) -> Result<(), CoreError> {
+    let state = match delivery.state {
+        DeliveryState::Sent => "sent",
+        DeliveryState::Unknown => "unknown",
+        DeliveryState::Failed => "failed",
+    };
+    sqlx::query("INSERT INTO permission_deliveries VALUES(?,?,?,?,?,?)")
+        .bind(&delivery.delivery_id)
+        .bind(&delivery.proposal_id)
+        .bind(delivery.route.key())
+        .bind(&delivery.message_id)
+        .bind(state)
+        .bind(encode(delivery)?)
+        .execute(&mut **tx)
+        .await
+        .map_err(|_| storage())?;
+    Ok(())
 }

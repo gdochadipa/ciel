@@ -1,110 +1,90 @@
 use super::*;
-impl JournalPermissions {
-    pub(super) async fn register(
-        &self,
-        tx: &mut Transaction<'_, Sqlite>,
-        definition: ResourceDefinition,
-        now: i64,
-    ) -> Result<Value, CoreError> {
-        definition.validate()?;
-        let existing: Option<String> =
-            sqlx::query_scalar("SELECT resource_id FROM permission_resources WHERE physical_id=?")
-                .bind(&definition.physical_id)
-                .fetch_optional(&mut **tx)
-                .await
-                .map_err(|_| storage())?;
-        let alias: Option<String> =
-            sqlx::query_scalar("SELECT physical_id FROM permission_resources WHERE alias=?")
-                .bind(&definition.alias)
-                .fetch_optional(&mut **tx)
-                .await
-                .map_err(|_| storage())?;
-        if alias.is_some_and(|physical| physical != definition.physical_id) {
-            return Err(CoreError(ErrorKind::Conflict, "permission_alias_conflict"));
-        }
-        let mut epoch = 0;
-        let id = if let Some(id) = existing {
-            let previous = resource(tx, &id, &self.binding).await?;
-            epoch = previous.epoch;
-            if previous.definition.principal != definition.principal {
-                self.revoke(tx, &id, now).await?;
-                epoch = epoch.checked_add(1).ok_or_else(storage)?;
-            }
-            id
-        } else {
-            uuid::Uuid::new_v4().to_string()
-        };
-        let binding_digest = request_digest(
-            "ciel.permission.resource.v1",
-            &json!({"binding":self.binding,"physical_id":definition.physical_id,"principal":definition.principal}),
-        );
-        sqlx::query(
-            "INSERT INTO permission_resources
+
+pub(super) async fn find_resource(
+    tx: &mut Transaction<'_, Sqlite>,
+    physical: &str,
+    binding: &PermissionBinding,
+) -> Result<Option<Resource>, CoreError> {
+    let id: Option<String> =
+        sqlx::query_scalar("SELECT resource_id FROM permission_resources WHERE physical_id=?")
+            .bind(physical)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(|_| storage())?;
+    match id {
+        Some(id) => resource(tx, &id, binding).await.map(Some),
+        None => Ok(None),
+    }
+}
+pub(super) async fn alias_physical(
+    tx: &mut Transaction<'_, Sqlite>,
+    alias: &str,
+) -> Result<Option<String>, CoreError> {
+    sqlx::query_scalar("SELECT physical_id FROM permission_resources WHERE alias=?")
+        .bind(alias)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(|_| storage())
+}
+pub(super) async fn save_resource(
+    tx: &mut Transaction<'_, Sqlite>,
+    resource: &Resource,
+    now: i64,
+) -> Result<(), CoreError> {
+    sqlx::query(
+        "INSERT INTO permission_resources
                 VALUES(?,?,?,?,?,?,?)
                 ON CONFLICT(resource_id)
                 DO UPDATE SET principal=excluded.principal,
                     alias=excluded.alias,epoch=excluded.epoch,
                     binding_digest=excluded.binding_digest,definition=excluded.definition",
-        )
-        .bind(&id)
-        .bind(&definition.physical_id)
-        .bind(&definition.principal)
-        .bind(&definition.alias)
+    )
+    .bind(&resource.resource_id)
+    .bind(&resource.definition.physical_id)
+    .bind(&resource.definition.principal)
+    .bind(&resource.definition.alias)
+    .bind(resource.epoch)
+    .bind(&resource.binding_digest)
+    .bind(encode(&resource.definition)?)
+    .execute(&mut **tx)
+    .await
+    .map_err(|_| storage())?;
+    audit(
+        tx,
+        &resource.resource_id,
+        "permission_resource_registered",
+        now,
+    )
+    .await?;
+    Ok(())
+}
+pub(super) async fn save_revocation(
+    tx: &mut Transaction<'_, Sqlite>,
+    id: &str,
+    epoch: i64,
+    now: i64,
+) -> Result<(), CoreError> {
+    sqlx::query("UPDATE permission_resources SET epoch=? WHERE resource_id=?")
         .bind(epoch)
-        .bind(&binding_digest)
-        .bind(encode(&definition)?)
-        .execute(&mut **tx)
-        .await
-        .map_err(|_| storage())?;
-        audit(tx, &id, "permission_resource_registered", now).await?;
-        Ok(json!(Resource {
-            resource_id: id,
-            definition,
-            epoch,
-            binding_digest
-        }))
-    }
-    pub(super) async fn inspect(
-        &self,
-        tx: &mut Transaction<'_, Sqlite>,
-        id: &str,
-        now: i64,
-    ) -> Result<Value, CoreError> {
-        let current = resource(tx, id, &self.binding).await?;
-        let grant = head(tx, id).await?;
-        let status = current.consent_status(grant.as_ref(), now);
-        Ok(json!({"resource":current,"status":status,"grant":grant,"execution_ready":false}))
-    }
-    pub(super) async fn revoke(
-        &self,
-        tx: &mut Transaction<'_, Sqlite>,
-        id: &str,
-        now: i64,
-    ) -> Result<Value, CoreError> {
-        let current = resource(tx, id, &self.binding).await?;
-        let epoch = current.epoch.checked_add(1).ok_or_else(storage)?;
-        sqlx::query("UPDATE permission_resources SET epoch=? WHERE resource_id=?")
-            .bind(epoch)
-            .bind(id)
-            .execute(&mut **tx)
-            .await
-            .map_err(|_| storage())?;
-        sqlx::query("DELETE FROM permission_heads WHERE resource_id=?")
-            .bind(id)
-            .execute(&mut **tx)
-            .await
-            .map_err(|_| storage())?;
-        sqlx::query(
-            "UPDATE permission_proposals SET state='cancelled',resolved_at=?
-                WHERE resource_id=?
-                AND state='pending'",
-        )
-        .bind(now)
         .bind(id)
         .execute(&mut **tx)
         .await
         .map_err(|_| storage())?;
-        audit(tx, id, "permission_revoked", now).await?;
-        Ok(json!({"resource_id":id,"epoch":epoch,"status":"revoked"}))
-    }
+    sqlx::query("DELETE FROM permission_heads WHERE resource_id=?")
+        .bind(id)
+        .execute(&mut **tx)
+        .await
+        .map_err(|_| storage())?;
+    sqlx::query(
+        "UPDATE permission_proposals SET state='cancelled',resolved_at=?
+                WHERE resource_id=?
+                AND state='pending'",
+    )
+    .bind(now)
+    .bind(id)
+    .execute(&mut **tx)
+    .await
+    .map_err(|_| storage())?;
+    audit(tx, id, "permission_revoked", now).await?;
+    Ok(())
 }

@@ -1,7 +1,10 @@
 use super::{conflict, storage, Journal, JournalOpenProfile};
 use crate::{
     application::{
-        permissions::{PermissionClock, PermissionLedger},
+        permissions::{
+            PermissionLedger, PermissionTransaction, PermissionUpdate, ProposalHistory,
+            ReplyEvidence,
+        },
         ports::PortFuture,
     },
     domain::{
@@ -11,7 +14,7 @@ use crate::{
     },
 };
 use serde::{de::DeserializeOwned, Serialize};
-use serde_json::{json, Value};
+use serde_json::json;
 use sqlx::{Row, Sqlite, Transaction};
 mod decisions;
 mod migration;
@@ -19,7 +22,6 @@ mod proposals;
 mod resources;
 
 const MAX_RECORD_BYTES: usize = 32 * 1024;
-const MAX_DELIVERIES: i64 = 16;
 
 const SCHEMA: &str = include_str!("permissions/v1.sql");
 
@@ -70,32 +72,29 @@ impl Journal {
         Ok(())
     }
 }
+struct SqlitePermissionTransaction {
+    transaction: Transaction<'static, Sqlite>,
+    journal_guard: Journal,
+    binding: PermissionBinding,
+    last_observed_at: i64,
+}
+
 impl PermissionLedger for JournalPermissions {
     fn binding(&self) -> &PermissionBinding {
         &self.binding
     }
-    fn execute<'a>(
-        &'a self,
-        command: PermissionCommand,
-        clock: &'a PermissionClock,
-        timezone: &'a str,
-    ) -> PortFuture<'a, Result<Value, CoreError>> {
+    fn begin(&self) -> PortFuture<'_, Result<Box<dyn PermissionTransaction>, CoreError>> {
         Box::pin(async move {
-            let mut tx = self.journal.pool.begin().await.map_err(|_| storage())?;
-            // Serialize before sampling time: a reply queued behind a writer must
-            // not use its pre-wait timestamp to pass a now-expired proposal.
+            let mut transaction = self.journal.pool.begin().await.map_err(|_| storage())?;
+            // Acquire the SQLite write reservation before application code samples time.
             let locked = sqlx::query(
-                "UPDATE permission_runtime_binding
-                SET last_observed_at=last_observed_at
-                WHERE singleton=1
-                AND owner=?
-                AND agent=?
-                AND deployment=?",
+                "UPDATE permission_runtime_binding SET last_observed_at=last_observed_at
+                 WHERE singleton=1 AND owner=? AND agent=? AND deployment=?",
             )
             .bind(&self.binding.owner)
             .bind(&self.binding.agent)
             .bind(&self.binding.deployment)
-            .execute(&mut *tx)
+            .execute(&mut *transaction)
             .await
             .map_err(|_| storage())?;
             if locked.rows_affected() != 1 {
@@ -104,51 +103,182 @@ impl PermissionLedger for JournalPermissions {
                     "permission_binding_mismatch",
                 ));
             }
-            let now = clock();
-            migration::check_binding(&mut tx, &self.binding).await?;
-            let last: i64 = sqlx::query_scalar(
+            migration::check_binding(&mut transaction, &self.binding).await?;
+            let last_observed_at = sqlx::query_scalar(
                 "SELECT last_observed_at FROM permission_runtime_binding WHERE singleton=1",
             )
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut *transaction)
             .await
             .map_err(|_| storage())?;
-            if chrono::DateTime::from_timestamp(now, 0).is_none() || now <= 0 {
-                return Err(CoreError(
-                    ErrorKind::Unavailable,
-                    "permission_clock_invalid",
-                ));
+            Ok(Box::new(SqlitePermissionTransaction {
+                transaction,
+                journal_guard: self.journal.clone(),
+                binding: self.binding.clone(),
+                last_observed_at,
+            }) as Box<dyn PermissionTransaction>)
+        })
+    }
+}
+
+impl PermissionTransaction for SqlitePermissionTransaction {
+    fn last_observed_at(&self) -> i64 {
+        self.last_observed_at
+    }
+    fn resource<'a>(&'a mut self, id: &'a str) -> PortFuture<'a, Result<Resource, CoreError>> {
+        Box::pin(resource(&mut self.transaction, id, &self.binding))
+    }
+    fn find_resource<'a>(
+        &'a mut self,
+        physical: &'a str,
+    ) -> PortFuture<'a, Result<Option<Resource>, CoreError>> {
+        Box::pin(resources::find_resource(
+            &mut self.transaction,
+            physical,
+            &self.binding,
+        ))
+    }
+    fn alias_physical<'a>(
+        &'a mut self,
+        alias: &'a str,
+    ) -> PortFuture<'a, Result<Option<String>, CoreError>> {
+        Box::pin(resources::alias_physical(&mut self.transaction, alias))
+    }
+    fn head<'a>(
+        &'a mut self,
+        resource_id: &'a str,
+    ) -> PortFuture<'a, Result<Option<Grant>, CoreError>> {
+        Box::pin(head(&mut self.transaction, resource_id))
+    }
+    fn replay_proposal<'a>(
+        &'a mut self,
+        id: &'a str,
+        digest: &'a str,
+    ) -> PortFuture<'a, Result<Option<Proposal>, CoreError>> {
+        Box::pin(proposals::replay_proposal(
+            &mut self.transaction,
+            id,
+            digest,
+        ))
+    }
+    fn proposal<'a>(
+        &'a mut self,
+        id: &'a str,
+    ) -> PortFuture<'a, Result<(Proposal, ProposalState), CoreError>> {
+        Box::pin(proposal(&mut self.transaction, id))
+    }
+    fn proposal_history<'a>(
+        &'a mut self,
+        route: &'a PrivateRoute,
+    ) -> PortFuture<'a, Result<ProposalHistory, CoreError>> {
+        Box::pin(proposals::history(&mut self.transaction, route))
+    }
+    fn replay_delivery<'a>(
+        &'a mut self,
+        delivery: &'a DeliveryReceipt,
+    ) -> PortFuture<'a, Result<bool, CoreError>> {
+        Box::pin(proposals::replay_delivery(&mut self.transaction, delivery))
+    }
+    fn delivery_count<'a>(
+        &'a mut self,
+        proposal_id: &'a str,
+    ) -> PortFuture<'a, Result<i64, CoreError>> {
+        Box::pin(proposals::delivery_count(
+            &mut self.transaction,
+            proposal_id,
+        ))
+    }
+    fn replay_decision<'a>(
+        &'a mut self,
+        inbound: &'a str,
+        digest: &'a str,
+    ) -> PortFuture<'a, Result<Option<DecisionReceipt>, CoreError>> {
+        Box::pin(decisions::replay_decision(
+            &mut self.transaction,
+            inbound,
+            digest,
+        ))
+    }
+    fn reply_evidence<'a>(
+        &'a mut self,
+        reply: &'a OwnerReply,
+    ) -> PortFuture<'a, Result<ReplyEvidence, CoreError>> {
+        Box::pin(decisions::reply_evidence(&mut self.transaction, reply))
+    }
+    fn persist<'a>(
+        &'a mut self,
+        update: PermissionUpdate<'a>,
+        now: i64,
+    ) -> PortFuture<'a, Result<(), CoreError>> {
+        Box::pin(async move {
+            let transaction = &mut self.transaction;
+            match update {
+                PermissionUpdate::Registered {
+                    resource,
+                    revoked_previous,
+                } => {
+                    if revoked_previous {
+                        resources::save_revocation(
+                            transaction,
+                            &resource.resource_id,
+                            resource.epoch,
+                            now,
+                        )
+                        .await?;
+                    }
+                    resources::save_resource(transaction, resource, now).await
+                }
+                PermissionUpdate::Proposed {
+                    proposal,
+                    sequence,
+                    previous_resolution,
+                } => {
+                    if let Some((id, state)) = previous_resolution {
+                        proposals::resolve(transaction, id, state, now).await?;
+                    }
+                    proposals::save_proposal(transaction, proposal, sequence, now).await
+                }
+                PermissionUpdate::Delivered(delivery) => {
+                    proposals::save_delivery(transaction, delivery).await
+                }
+                PermissionUpdate::Decided {
+                    receipt,
+                    inbound_key,
+                    grant,
+                    resolution,
+                } => {
+                    decisions::save_decision(
+                        transaction,
+                        receipt,
+                        inbound_key,
+                        grant,
+                        resolution,
+                        now,
+                    )
+                    .await
+                }
+                PermissionUpdate::Revoked { resource_id, epoch } => {
+                    resources::save_revocation(transaction, resource_id, epoch, now).await
+                }
             }
-            if now < last {
-                return Err(CoreError(
-                    ErrorKind::Unavailable,
-                    "permission_clock_regressed",
-                ));
-            }
-            let result = match command {
-                PermissionCommand::Register { resource } => {
-                    self.register(&mut tx, resource, now).await?
-                }
-                PermissionCommand::Propose(request) => {
-                    self.propose(&mut tx, request, now, timezone).await?
-                }
-                PermissionCommand::Delivery(delivery) => self.delivery(&mut tx, delivery).await?,
-                PermissionCommand::Decide(reply) => self.decide(&mut tx, reply, now).await?,
-                PermissionCommand::Inspect { resource_id } => {
-                    self.inspect(&mut tx, &resource_id, now).await?
-                }
-                PermissionCommand::Revoke { resource_id } => {
-                    self.revoke(&mut tx, &resource_id, now).await?
-                }
-            };
+        })
+    }
+    fn commit(self: Box<Self>, now: i64) -> PortFuture<'static, Result<(), CoreError>> {
+        Box::pin(async move {
+            let Self {
+                mut transaction,
+                journal_guard,
+                ..
+            } = *self;
             sqlx::query(
                 "UPDATE permission_runtime_binding SET last_observed_at=? WHERE singleton=1",
             )
             .bind(now)
-            .execute(&mut *tx)
+            .execute(&mut *transaction)
             .await
             .map_err(|_| storage())?;
-            tx.commit().await.map_err(|_| storage())?;
-            Ok(result)
+            let committed = transaction.commit().await.map_err(|_| storage());
+            drop(journal_guard);
+            committed
         })
     }
 }
@@ -201,10 +331,7 @@ async fn resource(
         ))?;
     let definition: ResourceDefinition = decode(row.get("definition"))?;
     definition.validate().map_err(|_| storage())?;
-    let expected = request_digest(
-        "ciel.permission.resource.v1",
-        &json!({"binding":binding,"physical_id":definition.physical_id,"principal":definition.principal}),
-    );
+    let expected = definition.binding_digest(binding);
     if definition.physical_id != row.get::<String, _>("physical_id")
         || definition.principal != row.get::<String, _>("principal")
         || definition.alias != row.get::<String, _>("alias")

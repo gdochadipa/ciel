@@ -1,24 +1,20 @@
 use super::ports::PortFuture;
 use crate::domain::{
     error::CoreError,
-    permission::{PermissionBinding, PermissionCommand},
+    permission::{validate_clock, PermissionCommand},
 };
 use serde_json::Value;
 use std::sync::Arc;
+mod decisions;
+mod proposals;
+mod resources;
+mod store;
+pub use store::{
+    PermissionLedger, PermissionTransaction, PermissionUpdate, ProposalHistory, ReplyEvidence,
+};
 
 /// Core time sampled only after the ledger owns its write transaction.
 pub type PermissionClock = dyn Fn() -> i64 + Send + Sync;
-
-/// Atomic permission decisions in the existing operation journal.
-pub trait PermissionLedger: Send + Sync {
-    fn binding(&self) -> &PermissionBinding;
-    fn execute<'a>(
-        &'a self,
-        command: PermissionCommand,
-        clock: &'a PermissionClock,
-        timezone: &'a str,
-    ) -> PortFuture<'a, Result<Value, CoreError>>;
-}
 
 /// Permission-only composition; it cannot dispatch provider effects.
 pub struct PermissionAuthority {
@@ -49,8 +45,32 @@ impl PermissionAuthority {
         &self.ledger.binding().owner
     }
     pub(crate) async fn execute(&self, command: PermissionCommand) -> Result<Value, CoreError> {
-        self.ledger
-            .execute(command, self.clock.as_ref(), &self.timezone)
-            .await
+        let mut transaction = self.ledger.begin().await?;
+        // The adapter has acquired the write reservation; queued replies use current time.
+        let now = (self.clock)();
+        validate_clock(now, transaction.last_observed_at())?;
+        let result = match command {
+            PermissionCommand::Register { resource } => {
+                self.register(transaction.as_mut(), resource, now).await?
+            }
+            PermissionCommand::Propose(request) => {
+                self.propose(transaction.as_mut(), request, now).await?
+            }
+            PermissionCommand::Delivery(delivery) => {
+                self.delivery(transaction.as_mut(), delivery, now).await?
+            }
+            PermissionCommand::Decide(reply) => {
+                self.decide(transaction.as_mut(), reply, now).await?
+            }
+            PermissionCommand::Inspect { resource_id } => {
+                self.inspect(transaction.as_mut(), &resource_id, now)
+                    .await?
+            }
+            PermissionCommand::Revoke { resource_id } => {
+                self.revoke(transaction.as_mut(), &resource_id, now).await?
+            }
+        };
+        transaction.commit(now).await?;
+        Ok(result)
     }
 }
