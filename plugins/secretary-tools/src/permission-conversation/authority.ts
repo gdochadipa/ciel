@@ -36,7 +36,8 @@ export async function withPermissionDeadline<T>(run: (signal: AbortSignal) => Pr
   const expired = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
       const error = new Error('PERMISSION_OUTCOME_UNKNOWN');
-      abort.abort(error); reject(error);
+      abort.abort(error);
+      reject(error);
     }, 4000);
   });
   try { return await Promise.race([run(abort.signal), expired]); }
