@@ -326,6 +326,26 @@ fn invalid_keys_and_generation_are_refused_before_composition() {
             "2".repeat(64),
             uuid::Uuid::new_v4().to_string(),
         ),
+        (
+            "1".repeat(65),
+            "2".repeat(64),
+            uuid::Uuid::new_v4().to_string(),
+        ),
+        (
+            "1".repeat(64),
+            "2".repeat(65),
+            uuid::Uuid::new_v4().to_string(),
+        ),
+        (
+            "1".repeat(64),
+            "F".repeat(64),
+            uuid::Uuid::new_v4().to_string(),
+        ),
+        (
+            String::new(),
+            "2".repeat(64),
+            uuid::Uuid::new_v4().to_string(),
+        ),
         ("1".repeat(64), "2".repeat(64), "not-a-generation".into()),
     ] {
         assert_eq!(
@@ -441,4 +461,91 @@ async fn oversized_persisted_proposal_returns_a_signed_refusal_without_truncatio
         .await
         .unwrap();
     assert_eq!(retained["proposal"], persisted);
+}
+
+#[tokio::test]
+async fn every_command_has_an_explicit_native_and_operator_role() {
+    let fixture = Fixture::new().await;
+    let route = json!({"host":"host","channel":"test","account":"account","conversation":"private","private":true});
+    let cases = [
+        (resource(), false, true, None),
+        (
+            json!({"action":"propose","request_id":"p","resource_id":"missing","route":route,"scope":{"tabs":{"kind":"all"},"actions":["read"]}}),
+            true,
+            false,
+            Some("permission_resource_not_found"),
+        ),
+        (
+            json!({"action":"inspect","resource_id":"missing"}),
+            true,
+            true,
+            Some("permission_resource_not_found"),
+        ),
+        (
+            json!({"action":"inspect_proposal","proposal_id":"missing"}),
+            true,
+            true,
+            Some("permission_proposal_not_found"),
+        ),
+        (
+            json!({"action":"prepare_delivery","proposal_id":"missing"}),
+            true,
+            false,
+            Some("permission_proposal_not_found"),
+        ),
+        (
+            json!({"action":"delivery","delivery_id":"d","proposal_id":"missing","route":route,"scope_digest":"0".repeat(64),"proposal_digest":"0".repeat(64),"state":"unknown","message_id":null}),
+            true,
+            false,
+            Some("permission_proposal_not_found"),
+        ),
+        (
+            json!({"action":"decide","route":route,"sender":"owner","message_id":"reply","reply_to":null,"text":"allow"}),
+            true,
+            false,
+            Some("permission_proposal_not_found"),
+        ),
+        (
+            json!({"action":"revoke","resource_id":"missing"}),
+            false,
+            true,
+            Some("permission_resource_not_found"),
+        ),
+    ];
+    for (command, native, operator, error) in cases {
+        for (role, allowed) in [("native", native), ("operator", operator)] {
+            let (status, body) = fixture.command(role, command.clone()).await;
+            if !allowed {
+                assert_eq!(status, 403, "{role}: {command}");
+                assert_eq!(
+                    body,
+                    json!({"ok":false,"error":{"code":"permission_role_forbidden"}})
+                );
+            } else if let Some(code) = error {
+                assert_eq!(status, 404, "{role}: {command}");
+                assert_eq!(body, json!({"ok":false,"error":{"code":code}}));
+            } else {
+                assert_eq!(status, 200, "{role}: {command}");
+                assert_eq!(body["ok"], true);
+                assert_eq!(body["data"]["definition"], command["resource"]);
+            }
+        }
+    }
+    let unknown = fixture.frame(json!({"action":"future_command"}));
+    assert_eq!(
+        fixture.send("native", &key("native"), &unknown).await.0,
+        401
+    );
+}
+
+#[test]
+fn core_accepts_parseable_generation_representations() {
+    let generation = uuid::Uuid::new_v4();
+    for text in [
+        generation.simple().to_string(),
+        generation.to_string().to_uppercase(),
+        generation.urn().to_string(),
+    ] {
+        assert!(PermissionProtocol::new(&key("native"), &key("operator"), text, binding()).is_ok());
+    }
 }
