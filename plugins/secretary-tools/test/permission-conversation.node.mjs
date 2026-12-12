@@ -661,12 +661,15 @@ test('decision recognition enforces the exact raw-byte limit and declines missin
     }
     assert.equal(core.calls.length, 0);
     await f.flow.propose(nativeContext(core).context, intent(core));
-    const atLimit = `${' '.repeat(123)}allow`;
+    const atLimit = `${'\u0085'.repeat(61)} allow`;
     assert.equal(Buffer.byteLength(atLimit), 128);
     assert.match((await f.run(reply(core, 'at-limit', atLimit))).text, /Permission active/);
     const before = await core.controller.inspect(core.resource.resource_id);
     const decisions = core.calls.filter(value => value.action === 'decide').length;
-    assert.equal(await f.run(reply(core, 'above-limit', `${' '.repeat(124)}allow`)), undefined);
+    for (const [index, aboveLimit] of [`${' '.repeat(124)}allow`, `${'\u0085'.repeat(62)}allow`].entries()) {
+      assert.equal(Buffer.byteLength(aboveLimit), 129);
+      assert.equal(await f.run(reply(core, `above-limit-${index}`, aboveLimit)), undefined);
+    }
     assert.equal(core.calls.filter(value => value.action === 'decide').length, decisions);
     assert.deepEqual((await core.controller.inspect(core.resource.resource_id)).grant, before.grant);
   } finally { f.close(); }
@@ -713,7 +716,7 @@ test('each supported decision label reaches the same explicit Core outcome throu
         await f.flow.propose(nativeContext(core).context, intent(core));
         const original = `\u0085${label.toUpperCase()}\u3000`;
         const result = await f.run(reply(core, 'label-owner-reply', original));
-        assert.equal(result.handled, true, label);
+        assert.equal(result?.handled, true, label);
         assert.match(result.text, expectedText);
         assert.equal((await core.controller.inspect(core.resource.resource_id)).status, expectedStatus, label);
         assert.equal(core.calls.find(value => value.action === 'decide').text, original);
