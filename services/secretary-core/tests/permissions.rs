@@ -1274,3 +1274,58 @@ async fn expired_delivery_preparation_does_not_claim_or_send() {
     assert_eq!(status["deliveries"], json!([]));
     assert_eq!(fixture.status().await["status"], "not_granted");
 }
+
+#[tokio::test]
+async fn stored_delivery_columns_and_body_must_agree_before_permission_processing() {
+    use sqlx::{Connection, Executor};
+    let cases = [
+        ("UPDATE permission_deliveries SET state='unknown'", false),
+        ("UPDATE permission_deliveries SET delivery_id='different-id'", true),
+        ("UPDATE permission_deliveries SET conversation_key='different-route'", true),
+        ("UPDATE permission_deliveries SET message_id='different-summary'", true),
+        ("UPDATE permission_deliveries SET delivery_id='',body=json_set(body,'$.delivery_id','')", true),
+    ];
+    for (corrupt, check_reply) in cases {
+        let fixture = Fixture::new("2024-01-01T00:00:00Z", "UTC").await;
+        let proposed = fixture.propose("delivery-integrity", false, false).await;
+        fixture.delivered(&proposed, "summary", "sent").await;
+        let mut connection = sqlx::SqliteConnection::connect_with(
+            &sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(fixture.directory.path().join("secretary.sqlite3")),
+        )
+        .await
+        .unwrap();
+        let (original_route, original_body): (String, String) = sqlx::query_as(
+            "SELECT conversation_key,body FROM permission_deliveries WHERE delivery_id='delivery-summary'",
+        )
+        .fetch_one(&mut connection)
+        .await
+        .unwrap();
+        connection.execute(corrupt).await.unwrap();
+        for action in ["inspect_proposal", "prepare_delivery"] {
+            rejected(
+                &fixture.bus,
+                json!({"action":action,"proposal_id":proposed["proposal_id"]}),
+                "journal_unavailable",
+            )
+            .await;
+        }
+        if check_reply {
+            rejected(
+                &fixture.bus,
+                Fixture::reply("owner-reply", None, "allow"),
+                "journal_unavailable",
+            )
+            .await;
+        }
+        assert_eq!(fixture.status().await["status"], "not_granted");
+        sqlx::query("UPDATE permission_deliveries SET delivery_id='delivery-summary',conversation_key=?,message_id='summary',state='sent',body=?")
+            .bind(original_route)
+            .bind(original_body)
+            .execute(&mut connection)
+            .await
+            .unwrap();
+        let accepted = execute(&fixture.bus, Fixture::reply("owner-reply", None, "allow")).await;
+        assert_eq!(accepted["outcome"], "accepted");
+    }
+}

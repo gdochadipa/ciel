@@ -1,6 +1,5 @@
-import { permissionActions, type PermissionAction, type PermissionInspection, type PermissionLanguage, type PermissionProposal, type PermissionReceipt, type PermissionScope } from './protocol.js';
+import { MAX_PERMISSION_SUMMARY_BYTES, permissionActions, type PermissionAction, type PermissionInspection, type PermissionLanguage, type PermissionProposal, type PermissionReceipt, type PermissionScope } from './protocol.js';
 
-const MAX_SUMMARY_BYTES = 4096;
 const actionCopy = {
   read: {
     id: 'Baca',
@@ -68,7 +67,7 @@ export function safeLabel(value: string): string {
 }
 function bounded(lines: string[]): string {
   const value = lines.join('\n');
-  if (Buffer.byteLength(value) > MAX_SUMMARY_BYTES) throw new Error('PERMISSION_SUMMARY_TOO_LARGE');
+  if (Buffer.byteLength(value) > MAX_PERMISSION_SUMMARY_BYTES) throw new Error('PERMISSION_SUMMARY_TOO_LARGE');
   return value;
 }
 function date(value: number): string { return new Date(value * 1000).toISOString().replace('.000Z', ' UTC'); }
