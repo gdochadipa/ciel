@@ -196,6 +196,7 @@ def main():
     binary = Path(os.environ.get('CARGO_TARGET_DIR', ROOT / 'target')) / 'debug/secretary-core'
     assert binary.is_file(), 'cargo test must build the real Core entry first'
     with socket.socket() as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         probe.bind(('127.0.0.1', 8787))
     with tempfile.TemporaryDirectory(prefix='ciel-permission-profile-') as temporary:
         root = Path(temporary).resolve()
@@ -223,6 +224,7 @@ def main():
         assert blocked.read_text() == 'retained'
         invalid = Profile(binary, root / 'listener-unavailable')
         with socket.socket() as occupied:
+            occupied.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             occupied.bind(('127.0.0.1', 8787))
             occupied.listen()
             invalid.reject(invalid.environment, 'permission_listener_unavailable')
