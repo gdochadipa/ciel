@@ -5,8 +5,9 @@ import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { permissionHttpFixture } from './helpers/permission-http-fixture.mjs';
 import { permissionCoreFixture } from './helpers/permission-core-fixture.mjs';
-import { registerNativePermissionConversation } from '../dist/index.js';
+import { NativePermissionConversation, registerNativePermissionConversation } from '../dist/index.js';
 
 const state = await mkdtemp(join(tmpdir(), 'ciel-permission-sdk-'));
 const saved = new Map(['OPENCLAW_STATE_DIR', 'OPENCLAW_CONFIG_PATH'].map(key => [key, process.env[key]]));
@@ -47,7 +48,7 @@ function nativeContext(core, message = { id: 'objective', sender: 'owner', text:
   };
   return { context, authority, abort };
 }
-function fixture(core, controller = core.controller) {
+function fixture(core, controller = core.controller, transport) {
   const config = { plugins: { enabled: true, allow: ['secretary-tools'], entries: { 'secretary-tools': { enabled: true } } } };
   const builder = registrySdk.t({ logger, runtime: { config: { current: () => config }, gateway: { isAvailable: () => false } }, coreGatewayMethodNames: [], activateGlobalSideEffects: false });
   const source = fileURLToPath(new URL('../dist/index.js', import.meta.url));
@@ -64,7 +65,8 @@ function fixture(core, controller = core.controller) {
       return { state: 'sent', messageId };
     },
   };
-  const flow = registerNativePermissionConversation(api, { binding: core.binding, hostId: 'fixture-host', controller, host });
+  const dependency = transport === undefined ? { controller } : { transport };
+  const flow = registerNativePermissionConversation(api, { binding: core.binding, hostId: 'fixture-host', ...dependency, host });
   let downstream = 0;
   api.on('before_dispatch', () => { downstream++; }, { priority: -1000 });
   const runner = hookSdk.t(builder.registry, { logger });
@@ -724,4 +726,134 @@ test('each supported decision label reaches the same explicit Core outcome throu
       } finally { f.close(); }
     });
   }
+});
+
+
+test('actual SDK owner conversation uses mutually authenticated HTTP Core without waiting for the owner', { timeout: 30000 }, async () => {
+  const core = await permissionHttpFixture();
+  const f = fixture(core, undefined, core.transport);
+  try {
+    assert.equal((await f.flow.propose(nativeContext(core).context, intent(core))).status, 'sent');
+    assert.equal(f.sent.length, 1);
+    const result = await f.run(reply(core, 'http-owner-reply', 'allow'));
+    assert.match(result.text, /Permission active/);
+    assert.match(result.text, /Runtime: not ready/);
+    const before = await core.controller.inspect(core.resource.resource_id);
+    assert.deepEqual(await f.run(reply(core, 'http-owner-reply', 'allow')), result);
+    assert.deepEqual((await core.controller.inspect(core.resource.resource_id)).grant, before.grant);
+    assert.equal((await f.flow.propose(nativeContext(core).context, intent(core, 'next-objective'))).status, 'reused');
+    assert.equal(f.sent.length, 1);
+    assert.equal(f.downstream(), 0);
+  } finally { f.close(); await core.close(); }
+});
+
+test('authenticated HTTP no-proposal can fall through while a wrong native key cannot', { timeout: 30000 }, async () => {
+  const core = await permissionHttpFixture();
+  const good = fixture(core, undefined, core.transport);
+  const bad = fixture(core, undefined, { ...core.transport, key: '2'.repeat(64) });
+  try {
+    assert.equal(await good.run(reply(core, 'ordinary-http', 'yes', null)), undefined);
+    assert.equal(good.downstream(), 1);
+    const result = await bad.run(reply(core, 'wrong-key', 'yes', null));
+    assert.equal(result.handled, true);
+    assert.match(result.text, /cannot yet confirm/);
+    assert.equal(bad.downstream(), 0);
+    assert.equal((await core.controller.inspect(core.resource.resource_id)).status, 'not_granted');
+  } finally { good.close(); bad.close(); await core.close(); }
+});
+
+for (const mode of ['unsigned-404', 'changed-body', 'changed-proof', 'oversized-challenge']) {
+  test(`HTTP ${mode} cannot manufacture a trusted no-proposal result`, { timeout: 30000 }, async () => {
+    const core = await permissionHttpFixture();
+    const f = fixture(core, undefined, core.transport);
+    const original = globalThis.fetch;
+    let posts = 0;
+    try {
+      globalThis.fetch = async (input, init) => {
+        const url = String(input);
+        if (url.startsWith(core.url) && url.endsWith('/challenge') && mode === 'oversized-challenge') return new Response('x'.repeat(32769));
+        if (url.startsWith(core.url) && init?.method === 'POST') {
+          posts++;
+          if (mode === 'unsigned-404') return new Response(JSON.stringify({ ok: false, error: { code: 'permission_proposal_not_found' } }), { status: 404 });
+          const response = await original(input, init);
+          const body = await response.text();
+          const headers = new Headers(response.headers);
+          if (mode === 'changed-proof') headers.set('x-ciel-permission-proof', '0'.repeat(64));
+          return new Response(mode === 'changed-body' ? `${body} ` : body, { status: response.status, headers });
+        }
+        return original(input, init);
+      };
+      const result = await f.run(reply(core, 'untrusted-no-proposal', 'yes', null));
+      assert.equal(result?.handled, true);
+      assert.match(result.text, /cannot yet confirm/);
+      assert.equal(f.downstream(), 0);
+      assert.equal(posts, mode === 'oversized-challenge' ? 0 : 1);
+      globalThis.fetch = original;
+      assert.equal((await core.controller.inspect(core.resource.resource_id)).status, 'not_granted');
+    } finally { globalThis.fetch = original; f.close(); await core.close(); }
+  });
+}
+
+test('owner retirement during HTTP challenge prevents the subsequent native POST', { timeout: 30000 }, async () => {
+  const core = await permissionHttpFixture();
+  const f = fixture(core, undefined, core.transport);
+  const native = reply(core, 'retired-before-post', 'allow');
+  const original = globalThis.fetch;
+  let posts = 0;
+  try {
+    globalThis.fetch = async (input, init) => {
+      if (String(input).startsWith(core.url) && init?.method === 'POST') posts++;
+      const response = await original(input, init);
+      if (String(input).startsWith(core.url) && String(input).endsWith('/challenge')) native.authority.current = false;
+      return response;
+    };
+    const result = await f.run(native);
+    assert.equal(result.handled, true);
+    assert.match(result.text, /cannot yet confirm/);
+    assert.equal(posts, 0);
+    assert.equal(f.downstream(), 0);
+    globalThis.fetch = original;
+    assert.equal((await core.controller.inspect(core.resource.resource_id)).status, 'not_granted');
+  } finally { globalThis.fetch = original; f.close(); await core.close(); }
+});
+
+test('a committed HTTP decision with lost response is inspected and explicitly replayed without renewing consent', { timeout: 30000 }, async () => {
+  const core = await permissionHttpFixture();
+  const f = fixture(core, undefined, core.transport);
+  const original = globalThis.fetch;
+  let lose = true, decisions = 0;
+  try {
+    await f.flow.propose(nativeContext(core).context, intent(core));
+    globalThis.fetch = async (input, init) => {
+      const response = await original(input, init);
+      if (String(input).startsWith(core.url) && typeof init?.body === 'string' && JSON.parse(init.body).command.action === 'decide') {
+        decisions++;
+        if (lose) { lose = false; await response.arrayBuffer(); throw new Error('Synthetic lost HTTP response'); }
+      }
+      return response;
+    };
+    const first = await f.run(reply(core, 'same-http-owner-reply', 'allow'));
+    assert.match(first.text, /cannot yet confirm/);
+    assert.equal(decisions, 1);
+    const before = await core.controller.inspect(core.resource.resource_id);
+    assert.equal(before.status, 'active');
+    assert.match((await f.run(reply(core, 'same-http-owner-reply', 'allow'))).text, /Permission active/);
+    assert.equal(decisions, 2);
+    assert.deepEqual((await core.controller.inspect(core.resource.resource_id)).grant, before.grant);
+    assert.equal(f.sent.length, 1);
+    assert.equal(f.downstream(), 0);
+  } finally { globalThis.fetch = original; f.close(); await core.close(); }
+});
+
+test('HTTP transport configuration rejects non-loopback and credential-bearing destinations before IO', { timeout: 30000 }, async () => {
+  const core = await permissionHttpFixture();
+  const original = globalThis.fetch;
+  let requests = 0;
+  try {
+    globalThis.fetch = async (...args) => { requests++; return original(...args); };
+    for (const coreUrl of ['https://127.0.0.1', 'http://localhost:8787', 'http://example.com', 'http://secret@127.0.0.1', 'http://127.0.0.1/?secret=value', 'not-a-url-with-secret']) {
+      assert.throws(() => new NativePermissionConversation({ binding: core.binding, hostId: 'fixture-host', transport: { ...core.transport, coreUrl }, host: { async capture() {}, async sendSummary() { throw new Error('Unexpected send'); } } }), { message: 'PERMISSION_TRANSPORT_UNKNOWN' });
+    }
+    assert.equal(requests, 0);
+  } finally { globalThis.fetch = original; await core.close(); }
 });

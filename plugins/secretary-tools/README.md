@@ -259,6 +259,29 @@ The distribution exports a nonblocking permission-conversation adapter for trust
 host composition. It supports Indonesian/English decision labels, complete bounded
 summaries, a current-consent inspection menu and durable delivery/reply recovery.
 The ordinary plugin entry does not enable it. A qualified native ingress/delivery
-adapter and authenticated role-separated Core controller are still required; hook
-sender/session strings alone do not establish owner authority. These exports do
+adapter is still required; hook sender/session strings alone do not establish
+owner authority. Trusted composition can supply the consent-only HTTP controller
+using native-only `transport: {coreUrl?, key}`; each request rechecks the admitted
+invocation and authenticates Core responses. See the
+[controller contract](../../contracts/permission-controller.md). These exports do
 not enable Google writes or replace the existing admitted runtime automatically.
+
+
+The optional Core command `secretary-core service permissions --adopt-ledger`
+requires Linux non-root identity with `NoNewPrivileges`,
+`CIEL_PERMISSION_CONTROL_ENABLED=true`, `SECRETARY_OWNER`,
+`CIEL_PERMISSION_AGENT`, `CIEL_PERMISSION_DEPLOYMENT`,
+`CIEL_PERMISSION_TIMEZONE`, `SECRETARY_STATE_DIR`, and independently generated
+`CIEL_PERMISSION_NATIVE_KEY` / `CIEL_PERMISSION_OPERATOR_KEY` (64 lowercase hex
+characters each). Keep keys outside model configuration and agent workspaces;
+the operator key must never reach the native conversation. Existing setup/write/
+task/mock profiles must be disabled, and role keys must differ from existing
+Core/approval/setup tokens. The listener binds only `127.0.0.1:8787`.
+
+This command explicitly adopts the selected journal. Preserve its pre-adoption
+backup: legacy profiles refuse the adopted journal, so switching the binary back
+does not undo adoption. The installer and ordinary startup do not invoke it.
+This consent-only composition does not load Google credentials or provide source,
+task or legacy setup endpoints. Local integration tests do not qualify its Linux
+protection or native host delivery; do not replace an active service with it as
+an automatic upgrade step.

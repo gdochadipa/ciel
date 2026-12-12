@@ -5,6 +5,8 @@ pub mod google;
 pub mod journal;
 #[cfg(target_os = "linux")]
 mod launch_descriptors;
+pub mod permission_protocol;
+pub mod permission_runtime;
 pub mod service_check;
 mod service_files;
 pub mod service_launcher;

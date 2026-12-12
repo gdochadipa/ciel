@@ -18,6 +18,7 @@ pub async fn run() -> Result<(), &'static str> {
         return Err("setup_profile_not_enabled");
     }
     for flag in [
+        "CIEL_PERMISSION_CONTROL_ENABLED",
         "SECRETARY_WRITES_ENABLED",
         "SECRETARY_WRITE_TASKS_ENABLED",
         "SECRETARY_MOCK_MODE",
@@ -99,7 +100,7 @@ fn safe_state(path: &Path) -> Result<(), &'static str> {
     Ok(())
 }
 #[cfg(target_os = "linux")]
-fn platform() -> Result<(), &'static str> {
+pub(crate) fn platform() -> Result<(), &'static str> {
     if unsafe { libc::geteuid() } == 0
         || unsafe { libc::prctl(libc::PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) } != 1
     {
@@ -108,6 +109,6 @@ fn platform() -> Result<(), &'static str> {
     Ok(())
 }
 #[cfg(not(target_os = "linux"))]
-fn platform() -> Result<(), &'static str> {
+pub(crate) fn platform() -> Result<(), &'static str> {
     Err("setup_linux_required")
 }

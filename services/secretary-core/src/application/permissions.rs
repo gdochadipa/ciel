@@ -41,6 +41,9 @@ impl PermissionAuthority {
         self.clock = Arc::new(clock);
         self
     }
+    pub(crate) fn binding(&self) -> &crate::domain::permission::PermissionBinding {
+        self.ledger.binding()
+    }
     pub(crate) fn owner(&self) -> &str {
         &self.ledger.binding().owner
     }
