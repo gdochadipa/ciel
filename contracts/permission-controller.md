@@ -61,5 +61,8 @@ The explicit `service permissions --adopt-ledger` entry additionally requires
 control identity. It reads configured binding/timezone/role keys from operator
 process environment, opens/adopts the selected private permission journal and
 listens on 127.0.0.1:8787. Competing setup/write/task/mock profiles are refused.
-This command is not run by installation, upgrade or ordinary plugin startup.
+Journal adoption precedes listener binding: a bind failure can leave the journal
+adopted with its pre-adoption backup retained. Check journal state before changing
+profiles after any startup error. This command is not run by installation, upgrade
+or ordinary plugin startup.
 Live migration/activation and protected Linux qualification are separate gates.

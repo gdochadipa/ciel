@@ -12,6 +12,7 @@ cargo clippy --offline --locked --workspace --all-targets -- -D warnings
 cargo test --offline --locked --workspace
 if [[ "$(uname -s)" == Linux ]]; then
   python3 -B scripts/verify_setup_profile.py
+  python3 -B scripts/verify_permission_profile.py
 fi
 bun run build
 bun run validate
