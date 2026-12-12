@@ -493,3 +493,232 @@ test('a valid Core proposal exceeding the channel summary limit is retained with
     assert.equal((await core.controller.inspect(resource.resource_id)).status, 'not_granted');
   } finally { f.close(); }
 }));
+
+test('Core-approved ranges beyond 64 bytes remain inspectable and reusable without changing stored consent', { timeout: 20000 }, async () => using(async core => {
+  const scope = { tabs: { kind: 'selected', tabs: [{ sheet_id: 0, range: `A${'0'.repeat(35)}1:G${'0'.repeat(35)}2` }] }, actions: ['read', 'literal_write'] };
+  const proposal = await core.controller.propose({ request_id: 'existing-long-range', resource_id: core.resource.resource_id, route: route(), scope, renew: false, replace_pending: false });
+  await core.controller.recordDelivery({ delivery_id: 'existing-delivery', proposal_id: proposal.proposal_id, route: route(), scope_digest: proposal.scope_digest, proposal_digest: proposal.proposal_digest, state: 'sent', message_id: 'existing-summary' });
+  await core.controller.decide({ route: route(), sender: 'owner', message_id: 'existing-owner-reply', reply_to: 'existing-summary', text: 'allow' });
+  const before = await core.controller.inspect(core.resource.resource_id);
+  assert.equal(before.status, 'active');
+  const f = fixture(core);
+  try {
+    const menu = await f.flow.menu(nativeContext(core).context, [core.resource.resource_id]);
+    assert.ok(menu.includes(scope.tabs.tabs[0].range));
+    const reused = await f.flow.propose(nativeContext(core).context, intent(core, 'another-objective', { scope }));
+    assert.equal(reused.status, 'reused');
+    assert.equal(f.sent.length, 0);
+    await core.restart();
+    assert.ok((await f.flow.menu(nativeContext(core).context, [core.resource.resource_id])).includes(scope.tabs.tabs[0].range));
+    assert.deepEqual((await core.controller.inspect(core.resource.resource_id)).grant, before.grant);
+  } finally { f.close(); }
+}));
+
+test('native reply normalization agrees with Core Unicode whitespace and retains original replay bytes', { timeout: 20000 }, async () => using(async core => {
+  const f = fixture(core);
+  try {
+    await f.flow.propose(nativeContext(core).context, intent(core));
+    const answer = '\u0085ALLOW\u0085';
+    const result = await f.run(reply(core, 'unicode-owner-reply', answer));
+    assert.equal(result?.handled, true);
+    assert.match(result.text, /Permission active/);
+    const before = await core.controller.inspect(core.resource.resource_id);
+    assert.equal(core.calls.find(value => value.action === 'decide').text, answer);
+    await core.restart();
+    assert.deepEqual(await f.run(reply(core, 'unicode-owner-reply', answer)), result);
+    assert.deepEqual((await core.controller.inspect(core.resource.resource_id)).grant, before.grant);
+    const decisions = core.calls.filter(value => value.action === 'decide').length;
+    assert.equal(await f.run(reply(core, 'bom', '\uFEFFallow')), undefined);
+    assert.equal(core.calls.filter(value => value.action === 'decide').length, decisions);
+  } finally { f.close(); }
+}));
+
+for (const [field, mutate] of [
+  ['request digest', receipt => { receipt.request_digest = '0'.repeat(64); }],
+  ['decision', receipt => { receipt.decision = 'deny'; }],
+]) {
+  test(`a mismatched ${field} cannot be reported as the original owner decision`, { timeout: 20000 }, async () => using(async core => {
+    const controller = { ...core.controller, async decide(...args) { const value = await core.controller.decide(...args); mutate(value); return value; } };
+    const f = fixture(core, controller);
+    try {
+      await f.flow.propose(nativeContext(core).context, intent(core));
+      const result = await f.run(reply(core, 'owner-decision', 'allow'));
+      assert.equal(result.handled, true);
+      assert.match(result.text, /cannot yet confirm/);
+      assert.doesNotMatch(result.text, /Permission active/);
+      assert.equal(core.calls.filter(value => value.action === 'inspect_proposal').length, 0);
+      assert.equal(f.downstream(), 0);
+      assert.equal((await core.controller.inspect(core.resource.resource_id)).status, 'active');
+    } finally { f.close(); }
+  }));
+}
+
+for (const [field, mutate] of [
+  ['message identity', value => { value.message_id = 'different-summary'; }],
+  ['delivery identity', value => { value.delivery_id = 'different-delivery'; }],
+  ['proposal identity', value => { value.proposal_id = 'different-proposal'; }],
+  ['scope digest', value => { value.scope_digest = '0'.repeat(64); }],
+  ['proposal digest', value => { value.proposal_digest = '0'.repeat(64); }],
+  ['route', value => { value.route.conversation = 'different-private-route'; }],
+  ['state', value => { value.state = 'unknown'; }],
+]) {
+  test(`a changed delivery ACK ${field} remains unconfirmed and never resends`, { timeout: 20000 }, async () => using(async core => {
+    const controller = { ...core.controller, async recordDelivery(...args) { const value = await core.controller.recordDelivery(...args); mutate(value); return value; } };
+    const f = fixture(core, controller);
+    try {
+      assert.equal((await f.flow.propose(nativeContext(core).context, intent(core))).status, 'unconfirmed');
+      assert.equal(f.sent.length, 1);
+      assert.equal((await f.flow.propose(nativeContext(core).context, intent(core))).status, 'retained');
+      assert.equal(f.sent.length, 1);
+      const observed = (await core.controller.inspectProposal('native-proposal')).deliveries.filter(value => value.state === 'sent');
+      assert.equal(observed.length, 1);
+      assert.equal(observed[0].message_id, 'summary-1');
+      assert.equal((await core.controller.inspect(core.resource.resource_id)).status, 'not_granted');
+    } finally { f.close(); }
+  }));
+}
+
+test('invalid numeric tab identities are rejected before any controller IO while zero and the maximum stay valid', { timeout: 20000 }, async () => using(async core => {
+  let attemptedIO = 0;
+  const controller = {
+    ...core.controller,
+    async inspect(...args) { attemptedIO++; return core.controller.inspect(...args); },
+    async propose(...args) {
+      attemptedIO++;
+      if (!Number.isInteger(args[0].scope.tabs.tabs[0].sheet_id)) throw new Error('Invalid input reached controller');
+      return core.controller.propose(...args);
+    },
+  };
+  const f = fixture(core, controller);
+  try {
+    for (const sheet_id of [NaN, Infinity, -Infinity, -1, 0.5, 2147483648, undefined, null, '0']) {
+      const scope = { tabs: { kind: 'selected', tabs: [{ sheet_id, range: 'A1:B2' }] }, actions: ['read'] };
+      await assert.rejects(f.flow.propose(nativeContext(core).context, intent(core, 'invalid-number', { scope })), /PERMISSION_INVALID_RESPONSE/);
+      assert.equal(attemptedIO, 0);
+      assert.equal(core.calls.length, 0);
+      assert.equal(f.sent.length, 0);
+    }
+    const scope = { tabs: { kind: 'selected', tabs: [{ sheet_id: 2147483647, range: 'A1:B2' }, { sheet_id: 0, range: 'A1:B2' }] }, actions: ['read'] };
+    assert.equal((await f.flow.propose(nativeContext(core).context, intent(core, 'valid-numbers', { scope }))).status, 'sent');
+    const snapshot = await core.controller.inspectProposal('valid-numbers');
+    assert.deepEqual(snapshot.proposal.request.scope.tabs.tabs.map(tab => tab.sheet_id), [0, 2147483647]);
+    assert.equal((await core.controller.inspect(core.resource.resource_id)).status, 'not_granted');
+  } finally { f.close(); }
+}));
+
+test('all Core whitespace code points work at reply edges, while embedded and non-whitespace text stays ordinary chat', { timeout: 20000 }, async () => using(async core => {
+  const whitespace = ['\t', '\n', '\v', '\f', '\r', ' ', '\u0085', '\u00a0', '\u1680', ...Array.from({ length: 11 }, (_, index) => String.fromCodePoint(0x2000 + index)), '\u2028', '\u2029', '\u202f', '\u205f', '\u3000'];
+  const f = fixture(core);
+  try {
+    for (const [index, edge] of whitespace.entries()) {
+      await f.flow.propose(nativeContext(core).context, intent(core, `unicode-${index}`));
+      const original = `${edge}DENY${edge}`;
+      const result = await f.run(reply(core, `unicode-reply-${index}`, original, `summary-${index + 1}`));
+      assert.equal(result.handled, true);
+      assert.match(result.text, /Permission request denied/);
+      assert.equal(core.calls.filter(value => value.action === 'decide').at(-1).text, original);
+    }
+    const decisions = core.calls.filter(value => value.action === 'decide').length;
+    for (const [index, answer] of ['', '\u0085', '\uFEFFallow', 'allow\uFEFF', '\u200ballow', 'al\u0085low', 'allow please', '> allow'].entries()) {
+      assert.equal(await f.run(reply(core, `not-a-decision-${index}`, answer)), undefined);
+    }
+    assert.equal(core.calls.filter(value => value.action === 'decide').length, decisions);
+    assert.equal((await core.controller.inspect(core.resource.resource_id)).status, 'not_granted');
+  } finally { f.close(); }
+}));
+
+test('Core labels containing BOM remain escaped display data and never change the native owner reply', { timeout: 20000 }, async () => using(async core => {
+  await core.command({ action: 'register', resource: { ...core.resource.definition, display_name: '\uFEFFPersonal finance' } });
+  const f = fixture(core);
+  try {
+    assert.equal((await f.flow.propose(nativeContext(core).context, intent(core))).status, 'sent');
+    assert.doesNotMatch(f.sent[0].text, /\uFEFF/);
+    assert.ok(f.sent[0].text.includes('feff'));
+    assert.match((await f.run(reply(core, 'literal-allow', 'allow'))).text, /Permission active/);
+  } finally { f.close(); }
+}));
+
+test('an oversized Core-approved range is a display-limit refusal that preserves the stored grant', { timeout: 20000 }, async () => using(async core => {
+  const scope = { tabs: { kind: 'selected', tabs: [{ sheet_id: 0, range: `A${'0'.repeat(2046)}1:G${'0'.repeat(2046)}2` }] }, actions: ['read'] };
+  const proposed = await core.controller.propose({ request_id: 'oversized-existing-range', resource_id: core.resource.resource_id, route: route(), scope, renew: false, replace_pending: false });
+  await core.controller.recordDelivery({ delivery_id: 'oversized-delivery', proposal_id: proposed.proposal_id, route: route(), scope_digest: proposed.scope_digest, proposal_digest: proposed.proposal_digest, state: 'sent', message_id: 'oversized-summary' });
+  await core.controller.decide({ route: route(), sender: 'owner', message_id: 'oversized-owner-reply', reply_to: 'oversized-summary', text: 'allow' });
+  const before = await core.controller.inspect(core.resource.resource_id);
+  assert.equal(before.status, 'active');
+  const f = fixture(core);
+  try {
+    await assert.rejects(f.flow.menu(nativeContext(core).context, [core.resource.resource_id]), /PERMISSION_SUMMARY_TOO_LARGE/);
+    assert.equal(f.sent.length, 0);
+    assert.deepEqual((await core.controller.inspect(core.resource.resource_id)).grant, before.grant);
+  } finally { f.close(); }
+}));
+
+test('decision recognition enforces the exact raw-byte limit and declines missing or non-text content', { timeout: 20000 }, async () => using(async core => {
+  const f = fixture(core);
+  try {
+    for (const content of [undefined, null, 0, NaN, Infinity, false, {}, []]) {
+      assert.equal(await f.runner.runBeforeDispatch({ content }, {}), undefined);
+    }
+    assert.equal(core.calls.length, 0);
+    await f.flow.propose(nativeContext(core).context, intent(core));
+    const atLimit = `${' '.repeat(123)}allow`;
+    assert.equal(Buffer.byteLength(atLimit), 128);
+    assert.match((await f.run(reply(core, 'at-limit', atLimit))).text, /Permission active/);
+    const before = await core.controller.inspect(core.resource.resource_id);
+    const decisions = core.calls.filter(value => value.action === 'decide').length;
+    assert.equal(await f.run(reply(core, 'above-limit', `${' '.repeat(124)}allow`)), undefined);
+    assert.equal(core.calls.filter(value => value.action === 'decide').length, decisions);
+    assert.deepEqual((await core.controller.inspect(core.resource.resource_id)).grant, before.grant);
+  } finally { f.close(); }
+}));
+
+test('range validation distinguishes the exact display boundary from malformed values before controller IO', { timeout: 20000 }, async () => using(async core => {
+  const f = fixture(core);
+  const scope = range => ({ tabs: { kind: 'selected', tabs: [{ sheet_id: 0, range }] }, actions: ['read'] });
+  try {
+    for (const range of [undefined, null, '', 0, [], {}]) {
+      await assert.rejects(f.flow.propose(nativeContext(core).context, intent(core, 'bad-range', { scope: scope(range) })), /PERMISSION_INVALID_RESPONSE/);
+      assert.equal(core.calls.length, 0);
+    }
+    const atLimit = `A${'0'.repeat(2045)}1:G${'0'.repeat(2046)}2`;
+    assert.equal(Buffer.byteLength(atLimit), 4096);
+    const result = await f.flow.propose(nativeContext(core).context, intent(core, 'display-boundary', { scope: scope(atLimit) }));
+    assert.equal(result.status, 'unconfirmed');
+    assert.match(result.text, /exceeds this channel limit/);
+    const snapshot = await core.controller.inspectProposal('display-boundary');
+    assert.equal(snapshot.proposal.request.scope.tabs.tabs[0].range, atLimit);
+    assert.deepEqual(snapshot.deliveries, []);
+    const calls = core.calls.length;
+    await assert.rejects(f.flow.propose(nativeContext(core).context, intent(core, 'above-display-boundary', { scope: scope(`A0${atLimit.slice(1)}`) })), /PERMISSION_SUMMARY_TOO_LARGE/);
+    assert.equal(core.calls.length, calls);
+    assert.equal(f.sent.length, 0);
+    assert.deepEqual(await core.controller.inspectProposal('display-boundary'), snapshot);
+  } finally { f.close(); }
+}));
+
+test('each supported decision label reaches the same explicit Core outcome through the native SDK', { timeout: 20000 }, async () => {
+  for (const [label, expectedStatus, expectedText] of [
+    ['setuju', 'active', /Approval decision recorded/],
+    ['allow', 'active', /Approval decision recorded/],
+    ['approve', 'active', /Approval decision recorded/],
+    ['yes', 'active', /Approval decision recorded/],
+    ['tidak', 'not_granted', /Permission request denied/],
+    ['deny', 'not_granted', /Permission request denied/],
+    ['reject', 'not_granted', /Permission request denied/],
+    ['no', 'not_granted', /Permission request denied/],
+  ]) {
+    await using(async core => {
+      const f = fixture(core);
+      try {
+        await f.flow.propose(nativeContext(core).context, intent(core));
+        const original = `\u0085${label.toUpperCase()}\u3000`;
+        const result = await f.run(reply(core, 'label-owner-reply', original));
+        assert.equal(result.handled, true, label);
+        assert.match(result.text, expectedText);
+        assert.equal((await core.controller.inspect(core.resource.resource_id)).status, expectedStatus, label);
+        assert.equal(core.calls.find(value => value.action === 'decide').text, original);
+        assert.equal(f.downstream(), 0);
+      } finally { f.close(); }
+    });
+  }
+});

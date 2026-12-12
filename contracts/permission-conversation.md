@@ -68,6 +68,9 @@ replay, expiry, epoch/head checks and old-profile denial remain in force.
 4. Render the complete Indonesian or English summary: one physical file, Google
    identity, tabs/actions, three calendar months, exact reply deadline and readiness
    distinction. Reject summaries above 4096 UTF-8 bytes rather than truncating scope.
+   Retain exact Core range bytes, including leading zeros, rather than changing
+   the scope digest. A range alone exceeding that byte budget is a display-limit
+   refusal (`PERMISSION_SUMMARY_TOO_LARGE`); it does not invalidate stored consent.
 5. Atomically prepare delivery before host IO. A lost claim ACK/restart/retry or
    another adapter cannot automatically resend a potentially attempted summary.
 6. Ask the host to send once. Record its observed sent/unknown/failed result under
@@ -79,7 +82,8 @@ replay, expiry, epoch/head checks and old-profile denial remain in force.
 
 Only the original inbound content's exact supported labels are eligible:
 Indonesian setuju/tidak; English allow/deny, approve/reject and yes/no. Case and
-surrounding whitespace normalize for recognition; original request bytes still
+surrounding Unicode White_Space normalize for recognition, matching Rust str::trim.
+BOM is not whitespace for this contract. Original request bytes still
 bind durable Core replay. Quotation, negation, extra text and source/model text
 are not decisions.
 

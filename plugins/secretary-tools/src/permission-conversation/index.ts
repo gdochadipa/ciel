@@ -4,7 +4,7 @@ import { canonicalDigest } from './digest.js';
 import { admitPermissionContext, withPermissionDeadline, type AdmittedPermissionContext } from './authority.js';
 import {
   binding, decisionText, delivery, identifier, inspection, intent, invalidResponse, proposal,
-  proposalInspection, receipt, record, sameDeliveryProposal, sameRoute, text, PermissionControllerError,
+  proposalInspection, parseOwnerDecision, receipt, record, sameDeliveryProposal, sameRoute, text, PermissionControllerError,
   type ObservedPermissionSend, type OwnerReply, type PermissionBinding, type PermissionController,
   type PermissionConversationHost, type PermissionNativeContext, type PermissionProposal,
   type PermissionReceipt, type PermissionInspection, type PermissionResource, type PermissionScope, type ProposalRequest,
@@ -167,7 +167,7 @@ export class NativePermissionConversation {
       markSubmitted();
       decided = receipt(await this.controller.decide(reply, admitted.signal));
       admitted.check();
-      const expectedDecision = ['setuju', 'allow', 'approve', 'yes'].includes(reply.text.trim().toLowerCase()) ? 'allow' : 'deny';
+      const expectedDecision = parseOwnerDecision(reply.text);
       if (decided.request_digest !== canonicalDigest({ domain: 'ciel.permission.reply.v1', request: reply }) || decided.decision !== expectedDecision) invalidResponse();
     } catch (error: unknown) {
       admitted.check();

@@ -1,12 +1,15 @@
 import { canonicalDigest } from './digest.js';
 import type { OpenClawPluginToolContext } from 'openclaw/plugin-sdk/plugin-entry';
 
+export const MAX_PERMISSION_SUMMARY_BYTES = 4096;
+
 export const permissionActions = [
   'read', 'literal_write', 'formula_write', 'append', 'format', 'create_tab',
   'rename_tab', 'clear', 'delete_rows', 'delete_columns', 'delete_tab',
 ] as const;
 export type PermissionAction = typeof permissionActions[number];
 export type PermissionLanguage = 'id' | 'en';
+export type OwnerDecision = 'allow' | 'deny';
 export type PermissionBinding = { owner: string; agent: string; deployment: string };
 export type PermissionRoute = { host: string; channel: string; account: string; conversation: string; private: true };
 export type PermissionScope = {
@@ -33,7 +36,7 @@ export type PermissionDelivery = {
   state: 'sent' | 'unknown' | 'failed'; message_id: string | null;
 };
 export type PermissionReceipt = {
-  receipt_id: string; proposal_id: string; request_digest: string; decision: 'allow' | 'deny';
+  receipt_id: string; proposal_id: string; request_digest: string; decision: OwnerDecision;
   outcome: 'accepted' | 'denied' | 'expired' | 'stale' | 'ambiguous';
   grant_id: string | null; committed_at: number;
 };
@@ -89,9 +92,13 @@ export function record(value: unknown): Record<string, unknown> {
   if (!isRecord(value)) invalidResponse();
   return value;
 }
+function trimCoreWhitespace(value: string): string {
+  // Rust str::trim uses White_Space; JavaScript trim additionally removes BOM.
+  return value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '');
+}
 export function text(value: unknown, maximum = 256): string {
   if (typeof value !== 'string' || value.length === 0 || Buffer.byteLength(value) > maximum
-      || value.trim() !== value || /\p{Cc}/u.test(value)) invalidResponse();
+      || trimCoreWhitespace(value) !== value || /\p{Cc}/u.test(value)) invalidResponse();
   return value;
 }
 export function identifier(value: unknown): string {
@@ -127,6 +134,13 @@ export function route(value: unknown): PermissionRoute {
   if (object.private !== true) invalidResponse();
   return { host: text(object.host), channel: text(object.channel), account: text(object.account), conversation: text(object.conversation), private: true };
 }
+function permissionRange(value: unknown): string {
+  // Preserve Core's approved bytes; oversized ranges hit the channel display limit.
+  if (typeof value === 'string' && Buffer.byteLength(value) > MAX_PERMISSION_SUMMARY_BYTES) {
+    throw new Error('PERMISSION_SUMMARY_TOO_LARGE');
+  }
+  return text(value, MAX_PERMISSION_SUMMARY_BYTES);
+}
 export function scope(value: unknown): PermissionScope {
   const object = record(value);
   const tabs = record(object.tabs);
@@ -138,7 +152,7 @@ export function scope(value: unknown): PermissionScope {
   if (tabs.kind !== 'selected' || !Array.isArray(tabs.tabs) || tabs.tabs.length === 0 || tabs.tabs.length > 64 || actions.includes('create_tab')) invalidResponse();
   const selected = tabs.tabs.map(item => {
     const tab = record(item);
-    return { sheet_id: integer(tab.sheet_id, 0, 2_147_483_647), range: text(tab.range, 64) };
+    return { sheet_id: integer(tab.sheet_id, 0, 2_147_483_647), range: permissionRange(tab.range) };
   });
   if (new Set(selected.map(tab => tab.sheet_id)).size !== selected.length) invalidResponse();
   selected.sort((left, right) => left.sheet_id - right.sheet_id);
@@ -259,7 +273,23 @@ export function sameDeliveryProposal(item: PermissionDelivery, itemProposal: Per
   return item.proposal_id === itemProposal.proposal_id && item.proposal_digest === itemProposal.proposal_digest
     && item.scope_digest === itemProposal.scope_digest && sameRoute(item.route, itemProposal.request.route);
 }
+export function parseOwnerDecision(value: unknown): OwnerDecision | undefined {
+  if (typeof value !== 'string' || Buffer.byteLength(value) > 128) return undefined;
+  switch (trimCoreWhitespace(value).toLowerCase()) {
+    case 'setuju':
+    case 'allow':
+    case 'approve':
+    case 'yes':
+      return 'allow';
+    case 'tidak':
+    case 'deny':
+    case 'reject':
+    case 'no':
+      return 'deny';
+    default:
+      return undefined;
+  }
+}
 export function decisionText(value: unknown): value is string {
-  return typeof value === 'string' && Buffer.byteLength(value) <= 128
-    && ['setuju', 'tidak', 'allow', 'deny', 'approve', 'reject', 'yes', 'no'].includes(value.trim().toLowerCase());
+  return parseOwnerDecision(value) !== undefined;
 }
