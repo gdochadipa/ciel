@@ -178,6 +178,16 @@ impl PermissionTransaction for SqlitePermissionTransaction {
     ) -> PortFuture<'a, Result<bool, CoreError>> {
         Box::pin(proposals::replay_delivery(&mut self.transaction, delivery))
     }
+    fn delivery_history<'a>(
+        &'a mut self,
+        proposal: &'a Proposal,
+    ) -> PortFuture<'a, Result<Vec<DeliveryReceipt>, CoreError>> {
+        Box::pin(decisions::read_deliveries(
+            &mut self.transaction,
+            proposal,
+            false,
+        ))
+    }
     fn delivery_count<'a>(
         &'a mut self,
         proposal_id: &'a str,

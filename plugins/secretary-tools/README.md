@@ -251,3 +251,14 @@ can be acknowledged using `ciel_setup_preview {confirm_check:check_id}` and nati
 apply approval. First ordinary reads wait for that confirmation; repeat checks do
 not reset it on unchanged targets. Google failure cannot be approved as a pass.
 Read evidence never proves write access. Protected writes remain unavailable.
+
+
+### Native permission conversation development
+
+The distribution exports a nonblocking permission-conversation adapter for trusted
+host composition. It supports Indonesian/English decision labels, complete bounded
+summaries, a current-consent inspection menu and durable delivery/reply recovery.
+The ordinary plugin entry does not enable it. A qualified native ingress/delivery
+adapter and authenticated role-separated Core controller are still required; hook
+sender/session strings alone do not establish owner authority. These exports do
+not enable Google writes or replace the existing admitted runtime automatically.

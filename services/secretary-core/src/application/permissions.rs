@@ -66,6 +66,14 @@ impl PermissionAuthority {
                 self.inspect(transaction.as_mut(), &resource_id, now)
                     .await?
             }
+            PermissionCommand::PrepareDelivery { proposal_id } => {
+                self.prepare_delivery(transaction.as_mut(), &proposal_id, now)
+                    .await?
+            }
+            PermissionCommand::InspectProposal { proposal_id } => {
+                self.inspect_proposal(transaction.as_mut(), &proposal_id)
+                    .await?
+            }
             PermissionCommand::Revoke { resource_id } => {
                 self.revoke(transaction.as_mut(), &resource_id, now).await?
             }
