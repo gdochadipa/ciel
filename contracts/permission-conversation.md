@@ -2,7 +2,8 @@
 
 This increment implements a trusted-composition conversation module, localized
 renderers and durable delivery preparation. It does not activate natural-language
-approval in the ordinary plugin entry or add a network control channel. Source
+approval in the ordinary plugin entry. The consent-only network controller is
+specified in [permission-controller.md](permission-controller.md). Source
 writes, jobs, host admission v2 and live qualification remain separate work.
 
 ## Trusted composition
@@ -10,7 +11,8 @@ writes, jobs, host admission v2 and live qualification remain separate work.
 The built plugin exports `NativePermissionConversation`,
 `registerNativePermissionConversation` and `PermissionControllerError`.
 Registration requires the actual plugin API plus explicit configured
-owner/agent/deployment/host identity, a native-only `PermissionController`, and a
+owner/agent/deployment/host identity, either a native-only `PermissionController`
+or `transport: {coreUrl?, key}` (never both), and a
 qualified `PermissionConversationHost`. Duplicate registration is rejected.
 No JSON configuration, model argument or source text supplies those dependencies.
 
@@ -23,9 +25,10 @@ with matching sender/session strings alone cannot satisfy this contract.
 The inspected SDK 2026.10.7 and 2026.12.3 `before_dispatch` contracts omit the full
 owner/currentness authority required here. This module does not fabricate those
 fields, read internal claiming-hook symbols or use `message_received` observation
-as approval. A concrete qualified host adapter and authenticated role-separated
-Core transport must be supplied before production use. They are not implemented
-or qualified by this increment. The stock entry never calls this registration.
+as approval. A concrete qualified host adapter remains required before production
+use. The optional HTTP controller authenticates both directions and binds each
+request to that admitted invocation; it does not establish host authority. The
+stock entry never calls this registration.
 
 The registered SDK `before_dispatch` hook has a six-second timeout. Each adapter
 operation has a four-second deadline, rechecks native authority after awaits and

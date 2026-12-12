@@ -90,6 +90,13 @@ impl CommandBus {
             setup: None,
         }
     }
+    pub(crate) fn permission_binding(
+        &self,
+    ) -> Option<&crate::domain::permission::PermissionBinding> {
+        self.permissions
+            .as_ref()
+            .map(|authority| authority.binding())
+    }
     /// Explicit read-only construction is independent of coordinator enablement.
     pub fn new_read_only(
         registry: Registry,

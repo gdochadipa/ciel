@@ -2,6 +2,17 @@ use secretary_core::google::GoogleAccess;
 use secretary_core::{router, AppState, GoogleClient, Registry};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.len() == 3
+        && args[0] == "service"
+        && args[1] == "permissions"
+        && args[2] == "--adopt-ledger"
+    {
+        if let Err(code) = secretary_core::infrastructure::permission_runtime::run() {
+            eprintln!("{code}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     if args.len() == 2 && args[0] == "service" && args[1] == "setup" {
         if let Err(code) = secretary_core::infrastructure::setup_runtime::run() {
             eprintln!("{code}");
@@ -68,6 +79,12 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         Err(std::env::VarError::NotPresent) | Ok("false")
     ) {
         return Err("setup profile requires the explicit service setup entry".into());
+    }
+    if !matches!(
+        std::env::var("CIEL_PERMISSION_CONTROL_ENABLED").as_deref(),
+        Err(std::env::VarError::NotPresent) | Ok("false")
+    ) {
+        return Err("permission profile requires the explicit permissions entry".into());
     }
     let registry: Registry = secretary_core::infrastructure::config::read_json(
         std::path::Path::new(&std::env::var("SECRETARY_CONFIG")?),

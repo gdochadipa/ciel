@@ -1,11 +1,13 @@
 # Permission ledger foundation (v1)
 
 This is the first implementation slice of reusable spreadsheet permission. It is
-an internal Rust controller interface, not an HTTP endpoint, model tool, startup
-mode or live admission profile. Upgrading the binary does not adopt a journal or
+an internal Rust controller interface. The optional consent-only HTTP composition
+and explicit adoption command are specified in
+[permission-controller.md](permission-controller.md); neither is a model tool or
+live source-admission profile. Upgrading the binary does not adopt a journal or
 activate this interface. The native conversation module is described in
-`permission-conversation.md`; its concrete host admission and authenticated network
-transport, host admission v2, jobs and provider execution remain separate work.
+`permission-conversation.md`; qualified host admission/delivery, host admission v2,
+jobs and provider execution remain separate work.
 
 ## Composition and trust
 
@@ -25,7 +27,7 @@ calendar/grant construction and clock policy. SQLite owns queries, row integrity
 serialization and atomic persistence. The transactional storage interface is for
 trusted application code, never a model-facing repository or authorization API.
 
-`Command::Permission` accepts a closed `PermissionCommand` shape. Existing HTTP
+`Command::Permission` accepts a closed `PermissionCommand` shape. Legacy HTTP
 and model-tool decoders do not expose it; legacy buses reject it. The permission
 bus rejects source reads, mutation, task, setup and legacy approval commands.
 Inspection reports consent status separately from `execution_ready: false`.

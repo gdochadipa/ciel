@@ -1,5 +1,6 @@
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/plugin-entry';
 import { randomUUID } from 'node:crypto';
+import { preparePermissionTransport, type PermissionTransportOptions } from './client.js';
 import { canonicalDigest } from './digest.js';
 import { admitPermissionContext, withPermissionDeadline, type AdmittedPermissionContext } from './authority.js';
 import {
@@ -11,9 +12,12 @@ import {
 } from './protocol.js';
 import { notice, renderInspection, renderMenu, renderProposal, renderReceipt } from './render.js';
 
-export type NativePermissionOptions = { binding: PermissionBinding; hostId: string; controller: PermissionController; host: PermissionConversationHost };
+export type NativePermissionOptions = {
+  binding: PermissionBinding; hostId: string; host: PermissionConversationHost;
+} & ({ controller: PermissionController; transport?: never } | { controller?: never; transport: PermissionTransportOptions });
 export type NativePermissionReply = { handled: false } | { handled: true; text: string };
 export type NativePermissionProposal = { status: 'reused'; resourceId: string; text: string } | { status: 'sent' | 'retained' | 'unconfirmed'; proposalId: string; text: string };
+type AdmittedConversation = AdmittedPermissionContext & { controller: PermissionController };
 type InflightDecision = { digest: string; result: Promise<NativePermissionReply> };
 const MAX_INFLIGHT_DECISIONS = 64;
 const MAX_MENU_RESOURCES = 8;
@@ -50,19 +54,26 @@ function observed(input: unknown): ObservedPermissionSend {
 export class NativePermissionConversation {
   private readonly expected: PermissionBinding;
   private readonly hostId: string;
-  private readonly controller: PermissionController;
+  private readonly controllerFor: (assertCurrent: () => void) => PermissionController;
   private readonly host: PermissionConversationHost;
   private readonly inflight = new Map<string, InflightDecision>();
 
   constructor(options: NativePermissionOptions) {
     this.expected = binding(options.binding);
     this.hostId = text(options.hostId);
-    this.controller = options.controller;
+    if (options.transport !== undefined) {
+      if (options.controller !== undefined) throw new Error('PERMISSION_CONFIGURATION_MISMATCH');
+      this.controllerFor = preparePermissionTransport(options.transport, this.expected);
+    } else {
+      const controller = options.controller;
+      this.controllerFor = () => controller;
+    }
     this.host = options.host;
   }
 
-  private admit(native: PermissionNativeContext, signal: AbortSignal): AdmittedPermissionContext {
-    return admitPermissionContext(native, this.expected, this.hostId, signal);
+  private admit(native: PermissionNativeContext, signal: AbortSignal): AdmittedConversation {
+    const admitted = admitPermissionContext(native, this.expected, this.hostId, signal);
+    return { ...admitted, controller: this.controllerFor(admitted.check) };
   }
 
   /** Persist a send claim before host IO; retries inspect it instead of resending. */
@@ -77,7 +88,7 @@ export class NativePermissionConversation {
       return await withPermissionDeadline(async signal => {
         const admitted = this.admit(initial.context, signal);
         admitted.check();
-        const existing = inspection(await this.controller.inspect(request.resource_id, admitted.signal));
+        const existing = inspection(await admitted.controller.inspect(request.resource_id, admitted.signal));
         admitted.check();
         if (existing.resource.resource_id !== request.resource_id) invalidResponse();
         if (!request.renew && !request.replace_pending && existing.status === 'active' && existing.grant !== null
@@ -85,10 +96,10 @@ export class NativePermissionConversation {
             && canonicalDigest(existing.grant.scope) === canonicalDigest(request.scope)) {
           return { status: 'reused', resourceId: request.resource_id, text: renderInspection(existing, admitted.context.language) };
         }
-        const proposed = requireProposal(request, await this.controller.propose(request, admitted.signal), this.expected);
+        const proposed = requireProposal(request, await admitted.controller.propose(request, admitted.signal), this.expected);
         admitted.check();
         const summary = renderProposal(proposed, admitted.context.language);
-        const claim = record(await this.controller.prepareDelivery(proposed.proposal_id, admitted.signal));
+        const claim = record(await admitted.controller.prepareDelivery(proposed.proposal_id, admitted.signal));
         admitted.check();
         if (claim.claimed === false) return { status: 'retained', proposalId: proposed.proposal_id, text: notice('retained', admitted.context.language) };
         if (claim.claimed !== true) invalidResponse();
@@ -109,14 +120,14 @@ export class NativePermissionConversation {
     }
   }
 
-  private async saveObservedSend(admitted: AdmittedPermissionContext, proposed: PermissionProposal, sent: ObservedPermissionSend): Promise<void> {
+  private async saveObservedSend(admitted: AdmittedConversation, proposed: PermissionProposal, sent: ObservedPermissionSend): Promise<void> {
     admitted.check();
     const record = {
       delivery_id: `observed-${randomUUID()}`, proposal_id: proposed.proposal_id, route: proposed.request.route,
       scope_digest: proposed.scope_digest, proposal_digest: proposed.proposal_digest,
       state: sent.state, message_id: sent.state === 'sent' ? sent.messageId : null,
     };
-    const acknowledged = delivery(await this.controller.recordDelivery(record, admitted.signal));
+    const acknowledged = delivery(await admitted.controller.recordDelivery(record, admitted.signal));
     admitted.check();
     if (canonicalDigest(acknowledged) !== canonicalDigest(record)) invalidResponse();
   }
@@ -160,12 +171,12 @@ export class NativePermissionConversation {
     }
   }
 
-  private async decide(admitted: AdmittedPermissionContext, reply: OwnerReply, markSubmitted: () => void): Promise<NativePermissionReply> {
+  private async decide(admitted: AdmittedConversation, reply: OwnerReply, markSubmitted: () => void): Promise<NativePermissionReply> {
     let decided: PermissionReceipt;
     try {
       admitted.check();
       markSubmitted();
-      decided = receipt(await this.controller.decide(reply, admitted.signal));
+      decided = receipt(await admitted.controller.decide(reply, admitted.signal));
       admitted.check();
       const expectedDecision = parseOwnerDecision(reply.text);
       if (decided.request_digest !== canonicalDigest({ domain: 'ciel.permission.reply.v1', request: reply }) || decided.decision !== expectedDecision) invalidResponse();
@@ -174,10 +185,10 @@ export class NativePermissionConversation {
       if (error instanceof PermissionControllerError && error.code === 'permission_proposal_not_found' && reply.reply_to === null) return { handled: false };
       throw error;
     }
-    const snapshot = proposalInspection(await this.controller.inspectProposal(decided.proposal_id, admitted.signal));
+    const snapshot = proposalInspection(await admitted.controller.inspectProposal(decided.proposal_id, admitted.signal));
     admitted.check();
     if (snapshot.proposal.proposal_id !== decided.proposal_id || !sameRoute(snapshot.proposal.request.route, admitted.context.route)) invalidResponse();
-    const current = inspection(await this.controller.inspect(snapshot.proposal.resource.resource_id, admitted.signal));
+    const current = inspection(await admitted.controller.inspect(snapshot.proposal.resource.resource_id, admitted.signal));
     admitted.check();
     if (current.resource.resource_id !== snapshot.proposal.resource.resource_id) invalidResponse();
     if (decided.outcome === 'accepted' && current.grant?.grant_id === decided.grant_id
@@ -196,7 +207,7 @@ export class NativePermissionConversation {
       const values: PermissionInspection[] = [];
       for (const id of ids) {
         admitted.check();
-        const value = inspection(await this.controller.inspect(id, admitted.signal));
+        const value = inspection(await admitted.controller.inspect(id, admitted.signal));
         admitted.check();
         if (value.resource.resource_id !== id) invalidResponse();
         values.push(value);
