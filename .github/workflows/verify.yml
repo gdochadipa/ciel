@@ -26,6 +26,7 @@ jobs:
           bun test plugins/secretary-tools/test
           bun test scripts/acceptance.test.ts
           bun run --cwd plugins/secretary-tools bundle
+          bun run --cwd plugins/secretary-tools check:entry:bun
   verify:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -55,6 +56,8 @@ jobs:
         run: cargo fetch --locked
       - name: Install locked JavaScript dependencies
         run: bun install --frozen-lockfile
+      - name: Install locked SDK12 host-conformance dependencies
+        run: npm ci --prefix tests/openclaw-sdk12 --ignore-scripts --no-audit --no-fund
       - name: Verify local behavior
         run: bash scripts/ci-verify.sh
       - name: Install pinned Postman CLI without lifecycle scripts

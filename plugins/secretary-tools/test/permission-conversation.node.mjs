@@ -1020,3 +1020,136 @@ test('HTTP transport deadline aborts a pending challenge before owner-hook deadl
     assert.equal(f.downstream(), 0);
   } finally { globalThis.fetch = original; f.close(); await core.close(); }
 });
+
+function messageAuthorityContext(core, message = { id: 'message-objective', sender: 'owner', text: 'Manage money', replyTo: null }) {
+  const native = nativeContext(core, message);
+  delete native.context.invocation;
+  let checks = 0;
+  native.context.authority = {
+    kind: 'message', owner: 'owner', agentId: 'agent',
+    assertCurrent() { if (!native.authority.current) throw new Error('SYNTHETIC_RETIRED'); },
+    async revalidateOwner(signal) { signal.throwIfAborted(); checks++; if (!native.authority.owner) throw new Error('SYNTHETIC_OWNER_REVOKED'); },
+  };
+  return { ...native, checks: () => checks };
+}
+
+test('async message authority can propose and approve through the existing SDK and Core journal', { timeout: 30000 }, async () => using(async core => {
+  const f = fixture(core);
+  try {
+    const objective = messageAuthorityContext(core);
+    assert.equal((await f.flow.propose(objective.context, intent(core))).status, 'sent');
+    const reply = messageAuthorityContext(core, { id: 'async-owner-reply', sender: 'owner', text: 'allow', replyTo: 'summary-1' });
+    const result = await f.run(reply);
+    assert.equal(result?.handled, true);
+    assert.match(result.text, /Permission active/);
+    assert.ok(objective.checks() > 0);
+    assert.ok(reply.checks() > 0);
+    assert.equal((await core.controller.inspect(core.resource.resource_id)).grant.calendar_months, 3);
+  } finally { f.close(); }
+}));
+
+
+test('async owner checks recheck synchronous custody after the awaited policy result', { timeout: 30000 }, async () => using(async core => {
+  const f = fixture(core);
+  try {
+    const input = messageAuthorityContext(core);
+    const ready = deferred(), release = deferred();
+    input.context.authority.revalidateOwner = async () => { ready.resolve(); await release.promise; };
+    const result = f.flow.menu(input.context, [core.resource.resource_id]);
+    await ready.promise;
+    input.authority.current = false;
+    release.resolve();
+    await assert.rejects(result, /SYNTHETIC_RETIRED/);
+    assert.equal(core.calls.length, 0);
+  } finally { f.close(); }
+}));
+
+test('a non-settling async owner check remains inside the conversation deadline', { timeout: 10000 }, async () => using(async core => {
+  const f = fixture(core);
+  try {
+    const input = messageAuthorityContext(core);
+    input.context.authority.revalidateOwner = () => new Promise(() => {});
+    await assert.rejects(f.flow.menu(input.context, [core.resource.resource_id]), { message: 'PERMISSION_OUTCOME_UNKNOWN' });
+    assert.equal(core.calls.length, 0);
+  } finally { f.close(); }
+}));
+
+for (const invalid of ['mixed-proof', 'missing-owner-check', 'foreign-owner', 'foreign-agent']) {
+  test(`message authority ${invalid} cannot reach controller IO`, { timeout: 30000 }, async () => using(async core => {
+    const f = fixture(core);
+    try {
+      const input = messageAuthorityContext(core);
+      if (invalid === 'mixed-proof') input.context.invocation = nativeContext(core).context.invocation;
+      if (invalid === 'missing-owner-check') delete input.context.authority.revalidateOwner;
+      if (invalid === 'foreign-owner') input.context.authority.owner = 'foreign';
+      if (invalid === 'foreign-agent') input.context.authority.agentId = 'foreign';
+      await assert.rejects(f.flow.menu(input.context, [core.resource.resource_id]), /PERMISSION_(NATIVE_AUTHORITY_REQUIRED|OWNER_REQUIRED)/);
+      assert.equal(core.calls.length, 0);
+    } finally { f.close(); }
+  }));
+}
+
+test('owner retirement between async validation and HTTP dispatch cannot send a late POST', { timeout: 30000 }, async () => {
+  const original = globalThis.fetch;
+  let latePosts = 0, retired = 0;
+  try {
+    for (let depth = 0; depth < 12; depth++) {
+      const core = await permissionHttpFixture();
+      const f = fixture(core, undefined, core.transport);
+      const input = messageAuthorityContext(core);
+      let armed = false;
+      const revalidate = input.context.authority.revalidateOwner;
+      input.context.authority.revalidateOwner = async signal => {
+        await revalidate(signal);
+        if (armed) {
+          armed = false;
+          const retire = remaining => queueMicrotask(() => {
+            if (remaining > 0) retire(remaining - 1);
+            else { input.authority.current = false; retired++; }
+          });
+          retire(depth);
+        }
+      };
+      globalThis.fetch = async (url, init) => {
+        if (init?.method === 'POST' && !input.authority.current) latePosts++;
+        const response = await original(url, init);
+        if (String(url).endsWith('/challenge')) armed = true;
+        return response;
+      };
+      try { await f.flow.menu(input.context, [core.resource.resource_id]).catch(() => {}); }
+      finally { globalThis.fetch = original; f.close(); await core.close(); }
+    }
+    assert.equal(retired, 12);
+    assert.equal(latePosts, 0);
+  } finally { globalThis.fetch = original; }
+});
+
+test('injected controller dispatch rechecks custody in the caller continuation', { timeout: 30000 }, async () => {
+  let lateCalls = 0;
+  for (let depth = 0; depth < 12; depth++) {
+    await using(async core => {
+      const input = messageAuthorityContext(core);
+      let scheduled = false;
+      const revalidate = input.context.authority.revalidateOwner;
+      input.context.authority.revalidateOwner = async signal => {
+        await revalidate(signal);
+        if (!scheduled) {
+          scheduled = true;
+          const retire = remaining => queueMicrotask(() => {
+            if (remaining > 0) retire(remaining - 1);
+            else input.authority.current = false;
+          });
+          retire(depth);
+        }
+      };
+      const controller = { ...core.controller, inspect(...args) {
+        if (!input.authority.current) lateCalls++;
+        return core.controller.inspect(...args);
+      } };
+      const f = fixture(core, controller);
+      try { await f.flow.menu(input.context, [core.resource.resource_id]).catch(() => {}); }
+      finally { f.close(); }
+    });
+  }
+  assert.equal(lateCalls, 0);
+});

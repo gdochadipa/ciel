@@ -53,6 +53,19 @@ Use actual Cargo/Bun locks and the pinned OpenClaw SDK. The qualified toolchain 
 Python >=3.11, Rust/Cargo 1.95.0, Bun 1.2.21 and OpenClaw 2026.10.7. The SDK Node
 engine range is `>=24.22.1 <25 || >=26.12.1`.
 
+The separate native permission host component targets exact OpenClaw 2026.12.3;
+legacy runtime gates remain on 2026.10.7. After installing the frozen root Bun
+dependencies, install its isolated fixture from the repository root:
+
+```sh
+npm ci --prefix tests/openclaw-sdk12 --ignore-scripts --no-audit --no-fund
+```
+
+The verifier runs strict checks against both SDK declaration sets and tests the new
+host component with a synthetic channel. It does not activate the ordinary plugin
+entry on SDK12 or qualify live delivery. See the
+[conversation contract](contracts/permission-conversation.md) for version coupling.
+
 With the required dependencies available, run `bash scripts/verify.sh` for local
 Rust/operator/plugin/SDK checks. Provider changes also need relevant scenarios in
 `bash scripts/acceptance-all.sh` with Postman CLI 1.75.0. These exercise real
