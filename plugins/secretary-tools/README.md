@@ -7,7 +7,7 @@ For agent-managed setup and model usage, install the separate
 as described there. The skill name is `ciel`; the plugin ID remains
 `secretary-tools`. A skill supplies instructions, not runtime activation or access.
 
-Owner-only plugin for registered Google Sheets, Google Docs and native reminders, targeting the actual **OpenClaw 2026.10.7** SDK. The 33 normal runtime factories use one loopback Rust Core for deterministic reads and controlled writes. Wedding-specific views/reports are optional domain profiles; general resource access uses `config/workspace.example.json`.
+Owner-only plugin for registered Google Sheets, Google Docs and native reminders, with the legacy runtime verified against the actual **OpenClaw 2026.10.7** SDK. The isolated native permission host adapter targets **2026.12.3**; the dual peer range is package admission, not live qualification of every workflow. The 33 normal runtime factories use one loopback Rust Core for deterministic reads and controlled writes. Wedding-specific views/reports are optional domain profiles; general resource access uses `config/workspace.example.json`.
 
 ## Resource capabilities
 
@@ -258,14 +258,25 @@ Read evidence never proves write access. Protected writes remain unavailable.
 The distribution exports a nonblocking permission-conversation adapter for trusted
 host composition. It supports Indonesian/English decision labels, complete bounded
 summaries, a current-consent inspection menu and durable delivery/reply recovery.
-The ordinary plugin entry does not enable it. A qualified native ingress/delivery
-adapter is still required; hook sender/session strings alone do not establish
-owner authority. Trusted composition can supply the consent-only HTTP controller
+The ordinary plugin entry does not enable it. Trusted registration may select
+`sdk12: {routes, language}` for the concrete SDK 2026.12.3 host adapter, or supply
+an injected `host` for the legacy integration. SDK12 requires genuine native
+`reply_dispatch` custody, fresh owner policy and explicit private routes; older
+hosts refuse that mode. Its observed sender uses version-pinned internal producer
+guards on a public SDK API. Hook sender/session strings alone do not establish
+owner authority. Bootstrap/model tool wiring and live qualification are pending. Trusted composition can supply the consent-only HTTP controller
 using native-only `transport: {coreUrl?, key}`; each request rechecks the admitted
 invocation and authenticates Core responses. See the
 [controller contract](../../contracts/permission-controller.md). These exports do
 not enable Google writes or replace the existing admitted runtime automatically.
 
+
+Before local verification, also install the isolated SDK fixture with
+`npm ci --prefix tests/openclaw-sdk12 --ignore-scripts --no-audit --no-fund` from
+the repository root. The verifier checks both declaration sets and executes the
+SDK12 host integration with a synthetic channel; it sends no live messages. See
+the [conversation contract](../../contracts/permission-conversation.md) for exact
+SDK coupling, authority and deadline boundaries.
 
 The optional Core command `secretary-core service permissions --adopt-ledger`
 requires Linux non-root identity with `NoNewPrivileges`,

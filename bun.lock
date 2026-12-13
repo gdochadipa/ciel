@@ -3,6 +3,9 @@
   "workspaces": {
     "": {
       "name": "openclaw-secretary",
+      "devDependencies": {
+        "openclaw": "2026.10.7",
+      },
     },
     "plugins/secretary-tools": {
       "name": "@personal-secretary/openclaw-tools",
@@ -13,7 +16,7 @@
         "typescript": "7.0.2",
       },
       "peerDependencies": {
-        "openclaw": "2026.10.7",
+        "openclaw": "2026.10.7 || 2026.12.3",
       },
     },
   },

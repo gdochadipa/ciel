@@ -1,5 +1,6 @@
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/plugin-entry';
 import { randomUUID } from 'node:crypto';
+import { SdkPermissionHost, type SdkPermissionHostOptions } from './sdk-host.js';
 import { preparePermissionTransport, type PermissionTransportOptions } from './client.js';
 import { canonicalDigest } from './digest.js';
 import { admitPermissionContext, withPermissionDeadline, type AdmittedPermissionContext } from './authority.js';
@@ -8,13 +9,15 @@ import {
   proposalInspection, parseOwnerDecision, receipt, record, sameDeliveryProposal, sameRoute, text, PermissionControllerError,
   type ObservedPermissionSend, type OwnerReply, type PermissionBinding, type PermissionController,
   type PermissionConversationHost, type PermissionNativeContext, type PermissionProposal,
-  type PermissionReceipt, type PermissionInspection, type PermissionResource, type PermissionScope, type ProposalRequest,
+  type PermissionReceipt, type PermissionInspection, type PermissionResource, type PermissionScope, type ProposalRequest, type PermissionLanguage,
 } from './protocol.js';
 import { notice, renderInspection, renderMenu, renderProposal, renderReceipt } from './render.js';
 
-export type NativePermissionOptions = {
-  binding: PermissionBinding; hostId: string; host: PermissionConversationHost;
-} & ({ controller: PermissionController; transport?: never } | { controller?: never; transport: PermissionTransportOptions });
+type PermissionConnection = { controller: PermissionController; transport?: never }
+  | { controller?: never; transport: PermissionTransportOptions };
+type NativePermissionBase = { binding: PermissionBinding; hostId: string } & PermissionConnection;
+export type NativePermissionOptions = NativePermissionBase & { host: PermissionConversationHost };
+type SdkNativePermissionOptions = NativePermissionBase & { host?: never; sdk12: SdkPermissionHostOptions };
 export type NativePermissionReply = { handled: false } | { handled: true; text: string };
 export type NativePermissionProposal = { status: 'reused'; resourceId: string; text: string } | { status: 'sent' | 'retained' | 'unconfirmed'; proposalId: string; text: string };
 type AdmittedConversation = AdmittedPermissionContext & { controller: PermissionController };
@@ -54,7 +57,7 @@ function observed(input: unknown): ObservedPermissionSend {
 export class NativePermissionConversation {
   private readonly expected: PermissionBinding;
   private readonly hostId: string;
-  private readonly controllerFor: (assertCurrent: () => void) => PermissionController;
+  private readonly controllerFor: (revalidate: () => Promise<void>, assertCurrent: () => void) => PermissionController;
   private readonly host: PermissionConversationHost;
   private readonly inflight = new Map<string, InflightDecision>();
 
@@ -71,64 +74,78 @@ export class NativePermissionConversation {
     this.host = options.host;
   }
 
-  private admit(native: PermissionNativeContext, signal: AbortSignal): AdmittedConversation {
-    const admitted = admitPermissionContext(native, this.expected, this.hostId, signal);
-    return { ...admitted, controller: this.controllerFor(admitted.check) };
+  private async admit(native: PermissionNativeContext, signal: AbortSignal): Promise<AdmittedConversation> {
+    const admitted = await admitPermissionContext(native, this.expected, this.hostId, signal);
+    return { ...admitted, controller: this.controllerFor(admitted.check, admitted.assertCurrent) };
   }
 
   /** Persist a send claim before host IO; retries inspect it instead of resending. */
   async propose(native: PermissionNativeContext, input: unknown): Promise<NativePermissionProposal> {
-    const initial = this.admit(native, native.signal);
-    const selected = intent(input);
-    const request: ProposalRequest = {
-      request_id: selected.requestId, resource_id: selected.resourceId, route: initial.context.route,
-      scope: selected.scope, renew: selected.renew, replace_pending: selected.replacePending,
-    };
+    let prepared: { request: ProposalRequest; language: PermissionLanguage } | undefined;
     try {
       return await withPermissionDeadline(async signal => {
-        const admitted = this.admit(initial.context, signal);
-        admitted.check();
-        const existing = inspection(await admitted.controller.inspect(request.resource_id, admitted.signal));
-        admitted.check();
-        if (existing.resource.resource_id !== request.resource_id) invalidResponse();
-        if (!request.renew && !request.replace_pending && existing.status === 'active' && existing.grant !== null
-            && existing.grant.scope_digest === scopeDigest(this.expected, existing.resource, request.scope)
-            && canonicalDigest(existing.grant.scope) === canonicalDigest(request.scope)) {
-          return { status: 'reused', resourceId: request.resource_id, text: renderInspection(existing, admitted.context.language) };
-        }
-        const proposed = requireProposal(request, await admitted.controller.propose(request, admitted.signal), this.expected);
-        admitted.check();
-        const summary = renderProposal(proposed, admitted.context.language);
-        const claim = record(await admitted.controller.prepareDelivery(proposed.proposal_id, admitted.signal));
-        admitted.check();
-        if (claim.claimed === false) return { status: 'retained', proposalId: proposed.proposal_id, text: notice('retained', admitted.context.language) };
-        if (claim.claimed !== true) invalidResponse();
-        const prepared = delivery(claim.delivery);
-        if (!sameDeliveryProposal(prepared, proposed) || prepared.state !== 'unknown' || prepared.message_id !== null) invalidResponse();
-        const sent = observed(await this.host.sendSummary(admitted.context, summary, admitted.signal));
-        admitted.check();
-        await this.saveObservedSend(admitted, proposed, sent);
-        admitted.check();
-        return {
-          status: sent.state === 'sent' ? 'sent' : 'unconfirmed', proposalId: proposed.proposal_id,
-          text: sent.state === 'sent' ? summary : notice('unknown_delivery', admitted.context.language),
+        const admitted = await this.admit(native, signal);
+        const selected = intent(input);
+        const request: ProposalRequest = {
+          request_id: selected.requestId, resource_id: selected.resourceId, route: admitted.context.route,
+          scope: selected.scope, renew: selected.renew, replace_pending: selected.replacePending,
         };
+        prepared = { request, language: admitted.context.language };
+        return this.proposeAdmitted(admitted, request);
       });
     } catch (error: unknown) {
+      if (prepared === undefined) throw error;
       const kind = error instanceof Error && error.message === 'PERMISSION_SUMMARY_TOO_LARGE' ? 'too_large' : 'unknown_delivery';
-      return { status: 'unconfirmed', proposalId: request.request_id, text: notice(kind, initial.context.language) };
+      return { status: 'unconfirmed', proposalId: prepared.request.request_id, text: notice(kind, prepared.language) };
     }
   }
 
+  private async proposeAdmitted(admitted: AdmittedConversation, request: ProposalRequest): Promise<NativePermissionProposal> {
+    await admitted.check();
+    admitted.assertCurrent();
+    const existing = inspection(await admitted.controller.inspect(request.resource_id, admitted.signal));
+    await admitted.check();
+    admitted.assertCurrent();
+    if (existing.resource.resource_id !== request.resource_id) invalidResponse();
+    if (!request.renew && !request.replace_pending && existing.status === 'active' && existing.grant !== null
+        && existing.grant.scope_digest === scopeDigest(this.expected, existing.resource, request.scope)
+        && canonicalDigest(existing.grant.scope) === canonicalDigest(request.scope)) {
+      return { status: 'reused', resourceId: request.resource_id, text: renderInspection(existing, admitted.context.language) };
+    }
+    const proposed = requireProposal(request, await admitted.controller.propose(request, admitted.signal), this.expected);
+    await admitted.check();
+    admitted.assertCurrent();
+    const summary = renderProposal(proposed, admitted.context.language);
+    const claim = record(await admitted.controller.prepareDelivery(proposed.proposal_id, admitted.signal));
+    await admitted.check();
+    admitted.assertCurrent();
+    if (claim.claimed === false) return { status: 'retained', proposalId: proposed.proposal_id, text: notice('retained', admitted.context.language) };
+    if (claim.claimed !== true) invalidResponse();
+    const prepared = delivery(claim.delivery);
+    if (!sameDeliveryProposal(prepared, proposed) || prepared.state !== 'unknown' || prepared.message_id !== null) invalidResponse();
+    const sent = observed(await this.host.sendSummary(admitted.context, summary, admitted.signal));
+    await admitted.check();
+    admitted.assertCurrent();
+    await this.saveObservedSend(admitted, proposed, sent);
+    await admitted.check();
+    admitted.assertCurrent();
+    return {
+      status: sent.state === 'sent' ? 'sent' : 'unconfirmed', proposalId: proposed.proposal_id,
+      text: sent.state === 'sent' ? summary : notice('unknown_delivery', admitted.context.language),
+    };
+  }
+
   private async saveObservedSend(admitted: AdmittedConversation, proposed: PermissionProposal, sent: ObservedPermissionSend): Promise<void> {
-    admitted.check();
+    await admitted.check();
+    admitted.assertCurrent();
     const record = {
       delivery_id: `observed-${randomUUID()}`, proposal_id: proposed.proposal_id, route: proposed.request.route,
       scope_digest: proposed.scope_digest, proposal_digest: proposed.proposal_digest,
       state: sent.state, message_id: sent.state === 'sent' ? sent.messageId : null,
     };
     const acknowledged = delivery(await admitted.controller.recordDelivery(record, admitted.signal));
-    admitted.check();
+    await admitted.check();
+    admitted.assertCurrent();
     if (canonicalDigest(acknowledged) !== canonicalDigest(record)) invalidResponse();
   }
 
@@ -143,7 +160,7 @@ export class NativePermissionConversation {
         const native = await this.host.capture(event, context, signal);
         signal.throwIfAborted();
         if (native === undefined) return { handled: false };
-        const admitted = this.admit(native, signal);
+        const admitted = await this.admit(native, signal);
         replyLanguage = admitted.context.language;
         if (admitted.context.message.text !== candidate) throw new Error('PERMISSION_MESSAGE_MISMATCH');
         const reply: OwnerReply = {
@@ -157,7 +174,8 @@ export class NativePermissionConversation {
           if (existing.digest !== digest) return { handled: true, text: notice('unavailable', replyLanguage) };
           submitted = true;
           const result = await existing.result;
-          admitted.check();
+          await admitted.check();
+          admitted.assertCurrent();
           return result;
         }
         if (this.inflight.size >= MAX_INFLIGHT_DECISIONS) return { handled: true, text: notice('busy', replyLanguage) };
@@ -174,22 +192,27 @@ export class NativePermissionConversation {
   private async decide(admitted: AdmittedConversation, reply: OwnerReply, markSubmitted: () => void): Promise<NativePermissionReply> {
     let decided: PermissionReceipt;
     try {
-      admitted.check();
+      await admitted.check();
+      admitted.assertCurrent();
       markSubmitted();
       decided = receipt(await admitted.controller.decide(reply, admitted.signal));
-      admitted.check();
+      await admitted.check();
+      admitted.assertCurrent();
       const expectedDecision = parseOwnerDecision(reply.text);
       if (decided.request_digest !== canonicalDigest({ domain: 'ciel.permission.reply.v1', request: reply }) || decided.decision !== expectedDecision) invalidResponse();
     } catch (error: unknown) {
-      admitted.check();
+      await admitted.check();
+      admitted.assertCurrent();
       if (error instanceof PermissionControllerError && error.code === 'permission_proposal_not_found' && reply.reply_to === null) return { handled: false };
       throw error;
     }
     const snapshot = proposalInspection(await admitted.controller.inspectProposal(decided.proposal_id, admitted.signal));
-    admitted.check();
+    await admitted.check();
+    admitted.assertCurrent();
     if (snapshot.proposal.proposal_id !== decided.proposal_id || !sameRoute(snapshot.proposal.request.route, admitted.context.route)) invalidResponse();
     const current = inspection(await admitted.controller.inspect(snapshot.proposal.resource.resource_id, admitted.signal));
-    admitted.check();
+    await admitted.check();
+    admitted.assertCurrent();
     if (current.resource.resource_id !== snapshot.proposal.resource.resource_id) invalidResponse();
     if (decided.outcome === 'accepted' && current.grant?.grant_id === decided.grant_id
         && (current.grant.scope_digest !== snapshot.proposal.scope_digest || current.grant.source_receipt_id !== decided.receipt_id)) invalidResponse();
@@ -198,33 +221,43 @@ export class NativePermissionConversation {
 
   /** Read a bounded selection; this menu never grants, revokes or renews permission. */
   async menu(native: PermissionNativeContext, resourceIds: unknown): Promise<string> {
-    const initial = this.admit(native, native.signal);
-    if (!Array.isArray(resourceIds) || resourceIds.length > MAX_MENU_RESOURCES) invalidResponse();
-    const ids = resourceIds.map(identifier);
-    if (new Set(ids).size !== ids.length) invalidResponse();
     return withPermissionDeadline(async signal => {
-      const admitted = this.admit(initial.context, signal);
+      const admitted = await this.admit(native, signal);
+      if (!Array.isArray(resourceIds) || resourceIds.length > MAX_MENU_RESOURCES) invalidResponse();
+      const ids = resourceIds.map(identifier);
+      if (new Set(ids).size !== ids.length) invalidResponse();
       const values: PermissionInspection[] = [];
       for (const id of ids) {
-        admitted.check();
+        await admitted.check();
+        admitted.assertCurrent();
         const value = inspection(await admitted.controller.inspect(id, admitted.signal));
-        admitted.check();
+        await admitted.check();
+        admitted.assertCurrent();
         if (value.resource.resource_id !== id) invalidResponse();
         values.push(value);
       }
       return renderMenu(values, admitted.context.language);
     });
   }
+
 }
 
 const registrations = new WeakSet<OpenClawPluginApi>();
 /** The caller supplies qualified ingress/delivery; SDK callback fields alone do not. */
-export function registerNativePermissionConversation(api: OpenClawPluginApi, options: NativePermissionOptions): NativePermissionConversation {
+export function registerNativePermissionConversation(api: OpenClawPluginApi, options: NativePermissionOptions | SdkNativePermissionOptions): NativePermissionConversation {
   if (registrations.has(api)) throw new Error('PERMISSION_ALREADY_REGISTERED');
   if (api.id !== 'secretary-tools' || api.pluginConfig?.owner !== options.binding.owner) throw new Error('PERMISSION_CONFIGURATION_MISMATCH');
-  const conversation = new NativePermissionConversation(options);
-  api.on('before_dispatch', (event, context) => conversation.handle(event, context), { registrationId: 'ciel-native-permission-conversation', priority: 1000, timeoutMs: 6000 });
+  if ('sdk12' in options && options.host !== undefined) throw new Error('PERMISSION_CONFIGURATION_MISMATCH');
+  const sdkHost = 'sdk12' in options ? new SdkPermissionHost(api, options.hostId, options.sdk12, options.binding) : undefined;
+  const host = sdkHost ?? options.host;
+  if (host === undefined) throw new Error('PERMISSION_CONFIGURATION_MISMATCH');
+  const conversation = new NativePermissionConversation({ ...options, host });
+  if (sdkHost !== undefined) {
+    api.on('reply_dispatch', (event, context) => sdkHost.dispatch(conversation, event, context), { registrationId: 'ciel-native-permission-conversation', priority: 1000, timeoutMs: 6000 });
+  } else {
+    api.on('before_dispatch', (event, context) => conversation.handle(event, context), { registrationId: 'ciel-native-permission-conversation', priority: 1000, timeoutMs: 6000 });
+  }
   registrations.add(api);
   return conversation;
 }
-export type { PermissionBinding, PermissionController, PermissionConversationHost, PermissionNativeContext, PermissionScope, ObservedPermissionSend } from './protocol.js';
+export type { PermissionBinding, PermissionController, PermissionConversationHost, PermissionNativeContext, PermissionScope, ObservedPermissionSend, PermissionMessageAuthority } from './protocol.js';

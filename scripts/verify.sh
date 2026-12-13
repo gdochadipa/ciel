@@ -18,3 +18,7 @@ bun run build
 bun run validate
 SECRETARY_HTTP_TESTS=1 bun run test
 bun test scripts/acceptance.test.ts
+
+# SDK12 host conformance has its own exact dependency lock; legacy SDK gates remain unchanged.
+bun run --cwd plugins/secretary-tools check:types:sdk12
+node --import ./tests/openclaw-sdk12/resolve.mjs --test tests/openclaw-sdk12/permission-host.node.mjs

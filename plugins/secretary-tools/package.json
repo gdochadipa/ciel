@@ -19,10 +19,11 @@
     "check:package": "bun ./scripts/check-package.ts",
     "bundle": "bun run check:package && bun ./scripts/bundle.ts",
     "pack": "bun run build && bun run validate && openclaw plugins pack --root . --out ./dist/secretary-tools.tgz --json",
-    "check:types": "tsc --project tsconfig.json"
+    "check:types": "tsc --project tsconfig.json",
+    "check:types:sdk12": "tsc --project ../../tests/openclaw-sdk12/tsconfig.json"
   },
   "peerDependencies": {
-    "openclaw": "2026.10.7"
+    "openclaw": "2026.10.7 || 2026.12.3"
   },
   "files": [
     "dist/index.js",

@@ -18,5 +18,8 @@
   "trustedDependencies": [
     "openclaw"
   ],
-  "license": "MIT"
+  "license": "MIT",
+  "devDependencies": {
+    "openclaw": "2026.10.7"
+  }
 }

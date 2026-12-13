@@ -50,8 +50,10 @@ remain integrity checks, not transport authentication.
 
 The client permits only numeric loopback HTTP destinations, refuses redirects,
 bounds bytes/deadlines, observes cancellation, and keeps keys inside native closures.
-Each admitted conversation binds a fresh owner/currentness assertion to its client;
-recheck it after the challenge await and immediately before the POST. A shared
+Each admitted conversation binds fresh owner/currentness checks to its client.
+Await owner revalidation after the challenge and before POST, then assert native
+custody synchronously immediately before dispatch. A timed-out async check cannot
+authorize a late POST. A shared
 transport configuration must not retain authority from an earlier invocation.
 The conversation accepts this transport as an alternative to its existing trusted
 controller port. Its real owner/private/currentness admission remains mandatory.

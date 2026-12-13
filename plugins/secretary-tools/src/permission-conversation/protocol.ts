@@ -67,14 +67,21 @@ export interface PermissionController {
   inspect(resourceId: string, signal: AbortSignal): Promise<unknown>;
 }
 
-/** Supplied by a qualified native host adapter, not reconstructed from hook strings. */
+/** Host message custody is synchronous; current owner policy may require worker IO. */
+export type PermissionMessageAuthority = {
+  kind: 'message'; owner: string; agentId: string;
+  assertCurrent(): void;
+  revalidateOwner(signal: AbortSignal): Promise<void>;
+};
+/** Native closures come from trusted host composition, never JSON or model arguments. */
 export type PermissionNativeContext = {
-  invocation: OpenClawPluginToolContext<2>; binding: PermissionBinding; route: PermissionRoute;
+  binding: PermissionBinding; route: PermissionRoute;
   message: { id: string; sender: string; text: string; replyTo: string | null };
   language: PermissionLanguage; signal: AbortSignal;
-};
+} & ({ invocation: OpenClawPluginToolContext<2>; authority?: never }
+  | { invocation?: never; authority: PermissionMessageAuthority });
 export type ObservedPermissionSend = { state: 'sent'; messageId: string } | { state: 'unknown' | 'failed' };
-/** Capture must decline other users/agents and preserve the host's live owner assertion. */
+/** Capture declines unrelated contexts and retains native custody plus current owner checks. */
 export interface PermissionConversationHost {
   capture(event: unknown, context: unknown, signal: AbortSignal): Promise<PermissionNativeContext | undefined>;
   sendSummary(context: PermissionNativeContext, text: string, signal: AbortSignal): Promise<unknown>;

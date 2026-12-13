@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createHmac, randomUUID } from 'node:crypto';
 const workspace = fileURLToPath(new URL('../../../../', import.meta.url));
 let executable;
-export async function permissionHttpFixture() {
+export async function permissionHttpFixture({ owner = 'owner' } = {}) {
   if (executable === undefined) {
     const build = spawnSync('cargo', ['test', '--offline', '--locked', '-p', 'secretary-core', '--test', 'permission_controller_fixture', '--no-run', '--message-format=json'], { cwd: workspace, encoding: 'utf8', timeout: 120000, maxBuffer: 4 * 1024 * 1024 });
     if (build.status !== 0) throw new Error(build.stderr.slice(-2048));
@@ -12,7 +12,7 @@ export async function permissionHttpFixture() {
     if (artifacts.length !== 1) throw new Error('Expected one permission HTTP fixture');
     executable = artifacts[0].executable;
   }
-  const child = spawn(executable, ['--ignored', '--exact', 'permission_controller_fixture', '--nocapture'], { cwd: workspace, env: { ...process.env, CIEL_PERMISSION_HTTP_FIXTURE: 'synthetic-only' }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn(executable, ['--ignored', '--exact', 'permission_controller_fixture', '--nocapture'], { cwd: workspace, env: { ...process.env, CIEL_PERMISSION_HTTP_FIXTURE: 'synthetic-only', CIEL_PERMISSION_HTTP_FIXTURE_OWNER: owner }, stdio: ['pipe', 'pipe', 'pipe'] });
   const lines = createInterface({ input: child.stdout });
   let stderr = '', readyResolve, readyReject, exitResolve;
   const ready = new Promise((resolve, reject) => { readyResolve = resolve; readyReject = reject; });
@@ -42,7 +42,13 @@ export async function permissionHttpFixture() {
   }
   return {
     ...initial, calls, transport: { coreUrl: initial.url, key },
-    controller: { inspect: (id, signal) => request({ action: 'inspect', resource_id: id }, signal), inspectProposal: (id, signal) => request({ action: 'inspect_proposal', proposal_id: id }, signal) },
+    controller: {
+      inspect: (id, signal) => request({ action: 'inspect', resource_id: id }, signal),
+      inspectProposal: (id, signal) => request({ action: 'inspect_proposal', proposal_id: id }, signal),
+      propose: (input, signal) => request({ ...input, action: 'propose' }, signal),
+      prepareDelivery: (id, signal) => request({ action: 'prepare_delivery', proposal_id: id }, signal),
+      recordDelivery: (input, signal) => request({ ...input, action: 'delivery' }, signal),
+    },
     async close() {
       child.stdin.end('stop\n');
       const timer = setTimeout(() => child.kill(), 5000);

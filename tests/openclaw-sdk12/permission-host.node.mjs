@@ -1,0 +1,329 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { join } from 'node:path';
+import { __cielTestRegistry as createRegistry } from './node_modules/openclaw/dist/loader-runtime-load-Bx6UTjpr.mjs';
+import { createHookRunner, setActiveRegistry, clearActiveRegistry } from './sdk-exports.mjs';
+import { resolveCommandAuthorizationAsync } from 'openclaw/plugin-sdk/command-auth-native';
+import { registerNativePermissionConversation } from '../../plugins/secretary-tools/dist/index.js';
+import { permissionHttpFixture } from '../../plugins/secretary-tools/test/helpers/permission-http-fixture.mjs';
+
+const owner = '+15555550123';
+const selectedRoute = { host: 'fixture-host', channel: 'whatsapp', account: 'default', conversation: owner, private: true };
+const manifest = JSON.parse(await readFile(new URL('../../plugins/secretary-tools/openclaw.plugin.json', import.meta.url), 'utf8'));
+const logger = { info() {}, warn() {}, debug() {}, error(message) { throw new Error(message); } };
+function registry(core, version = '2026.12.3') {
+  const config = { commands: { ownerAllowFrom: [owner] }, plugins: { enabled: true, allow: ['secretary-tools'], entries: {
+    'secretary-tools': { enabled: true, config: { owner } },
+  } } };
+  const builder = createRegistry({ logger, runtime: { version, config: { current: () => config }, gateway: { isAvailable: async () => false } }, coreGatewayMethodNames: [], activateGlobalSideEffects: false });
+  const source = fileURLToPath(new URL('../../plugins/secretary-tools/dist/index.js', import.meta.url));
+  const record = { ...manifest, source, rootDir: fileURLToPath(new URL('../../plugins/secretary-tools/', import.meta.url)), origin: 'workspace', format: 'bundle', enabled: true, status: 'loaded', toolNames: [], hookNames: [], commandNames: [], gatewayMethods: [], cliRegistrars: [], serviceIds: [] };
+  builder.registry.plugins.push(record);
+  const api = builder.createApi(record, { config, pluginConfig: { owner }, registrationMode: 'full' });
+  const options = { binding: core.binding, hostId: 'fixture-host', transport: core.transport,
+    sdk12: { routes: [selectedRoute], language: 'en' } };
+  return { api, config, options, builder, registry: builder.registry, runner: createHookRunner(builder.registry, { logger, catchErrors: false }) };
+}
+function turn(body = 'allow', messageId = 'owner-reply', replyTo = 'platform-summary') {
+  const state = { current: true, adopted: 0, processed: 0, idle: 0 };
+  const abort = new AbortController();
+  const delivered = [], queued = [], before = [];
+  const event = { ctx: {
+    Provider: 'whatsapp', OriginatingChannel: 'whatsapp', AccountId: 'default', OriginatingAccountId: 'default',
+    OriginatingTo: owner, From: owner, To: '+15555550124', SenderId: owner, SenderE164: owner,
+    ChatType: 'direct', SessionKey: 'agent:agent:owner', RawBody: body, MessageSid: messageId,
+    ...(replyTo === null ? {} : { ReplyToId: replyTo }), CommandTurn: { kind: 'normal', source: 'message', authorized: false },
+  }, sessionKey: 'agent:agent:owner', originatingChannel: 'whatsapp', originatingAccountId: 'default',
+  originatingTo: owner, originatingChatType: 'direct', sendPolicy: 'allow', inboundAudio: false,
+  shouldRouteToOriginating: false, shouldSendToolSummaries: false, shouldSendFullToolDetails: false };
+  const context = {
+    dispatchKind: 'agent', abortSignal: abort.signal,
+    turnAdoption: {
+      async adopt() { if (!state.current) throw new Error('SYNTHETIC_RETIRED'); state.adopted++; },
+      assertCurrent() { if (!state.current) throw new Error('SYNTHETIC_RETIRED'); },
+    },
+    dispatcher: {
+      appendBeforeDeliver(callback) { before.push(callback); },
+      sendFinalReply(payload) { queued.push(payload); return true; },
+      async waitForIdle() {
+        for (const original of queued) {
+          let payload = original;
+          for (const callback of before) payload = await callback(payload, { kind: 'final' });
+          if (payload !== null) delivered.push(payload);
+        }
+      },
+    },
+    recordProcessed() { state.processed++; }, markIdle() { state.idle++; },
+  };
+  return { event, context, state, abort, delivered, queued };
+}
+async function seed(core) {
+  const proposed = await core.controller.propose({ request_id: 'proposal', resource_id: core.resource.resource_id,
+    route: selectedRoute, scope: { tabs: { kind: 'all' }, actions: ['read'] }, renew: false, replace_pending: false });
+  await core.controller.prepareDelivery(proposed.proposal_id);
+  await core.controller.recordDelivery({ delivery_id: 'observed', proposal_id: proposed.proposal_id, route: selectedRoute,
+    scope_digest: proposed.scope_digest, proposal_digest: proposed.proposal_digest, state: 'sent', message_id: 'platform-summary' });
+}
+
+test('SDK12 reply_dispatch uses fresh public owner policy and real Core consent', { timeout: 30000 }, async () => {
+  const core = await permissionHttpFixture({ owner });
+  try {
+    await seed(core);
+    const f = registry(core);
+    registerNativePermissionConversation(f.api, f.options);
+    assert.deepEqual(f.registry.diagnostics, []);
+    const input = turn();
+    const result = await f.runner.runReplyDispatch(input.event, input.context);
+    assert.equal(result?.handled, true);
+    assert.equal(result.queuedFinal, true);
+    assert.equal(input.state.adopted, 1);
+    assert.equal(input.delivered.length, 1);
+    assert.match(input.delivered[0].text, /Permission active/);
+    assert.equal((await core.controller.inspect(core.resource.resource_id)).status, 'active');
+    assert.equal(input.state.processed, 1);
+  } finally { await core.close(); }
+});
+
+
+function channel(f, controls) {
+  f.config.plugins.allow.push('whatsapp');
+  f.config.plugins.entries.whatsapp = { enabled: true };
+  f.config.channels = { whatsapp: { enabled: true, allowFrom: [owner] } };
+  const record = { id: 'whatsapp', name: 'Synthetic WhatsApp', source: fileURLToPath(import.meta.url),
+    rootDir: fileURLToPath(new URL('./', import.meta.url)), origin: 'workspace', format: 'bundle', enabled: true,
+    status: 'loaded', toolNames: [], hookNames: [], commandNames: [], gatewayMethods: [], cliRegistrars: [], serviceIds: [], channelIds: [], channels: ['whatsapp'] };
+  f.registry.plugins.push(record);
+  const api = f.builder.createApi(record, { config: f.config, pluginConfig: {}, registrationMode: 'full' });
+  api.registerChannel({ plugin: {
+    id: 'whatsapp', meta: { id: 'whatsapp', label: 'Synthetic WhatsApp', selectionLabel: 'Synthetic WhatsApp', docsPath: '/synthetic', blurb: 'Local fixture' },
+    capabilities: { chatTypes: ['direct'] },
+    config: { listAccountIds: () => ['default'], resolveAccount: () => ({ accountId: 'default', enabled: true, configured: true }) },
+    outbound: { deliveryMode: 'direct', textChunkLimit: 10000,
+      sanitizeText({ text }) { controls.onPrepare?.(); return text; },
+      resolveTarget: ({ to }) => ({ ok: true, to }),
+      async sendText(context) {
+        controls.sent.push({ to: context.to, text: context.text, accountId: context.accountId });
+        if (controls.lose) throw new Error('Synthetic acknowledgement lost');
+        return { channel: 'whatsapp', messageId: `platform-${controls.sent.length}` };
+      },
+    },
+  } });
+  assert.equal(f.registry.channels.length, 1);
+  setActiveRegistry(f.registry);
+}
+function objectiveContext(core, f, native) {
+  return { binding: core.binding, route: selectedRoute, language: 'en', signal: native.abort.signal,
+    message: { id: native.event.ctx.MessageSid, sender: owner, text: native.event.ctx.RawBody, replyTo: null },
+    authority: {
+      kind: 'message', owner, agentId: 'agent', assertCurrent: () => native.context.turnAdoption.assertCurrent(),
+      async revalidateOwner(signal) {
+        signal.throwIfAborted();
+        const policy = await resolveCommandAuthorizationAsync({ cfg: f.config, ctx: native.event.ctx, commandAuthorized: false });
+        if (policy.senderIsOwner !== true || policy.senderId !== owner) throw new Error('SYNTHETIC_OWNER_REVOKED');
+      },
+    },
+  };
+}
+
+test('SDK12 native proposal uses observed SDK platform IDs before accepting a reply', { timeout: 30000 }, async () => {
+  const core = await permissionHttpFixture({ owner });
+  const f = registry(core);
+  const controls = { sent: [], lose: false };
+  try {
+    channel(f, controls);
+    const flow = registerNativePermissionConversation(f.api, f.options);
+    const input = turn('Manage my money', 'objective', null);
+    const status = await flow.propose(objectiveContext(core, f, input), { requestId: 'native-proposal', resourceId: core.resource.resource_id,
+      scope: { tabs: { kind: 'all' }, actions: ['read'] }, renew: false, replacePending: false });
+    assert.equal(status.status, 'sent');
+    assert.equal(controls.sent.length, 1);
+    assert.equal(controls.sent[0].to, owner);
+    const retained = await core.controller.inspectProposal('native-proposal');
+    assert.equal(retained.deliveries.some(item => item.state === 'sent' && item.message_id === 'platform-1'), true);
+    const reply = turn('allow', 'native-allow', 'platform-1');
+    const result = await f.runner.runReplyDispatch(reply.event, reply.context);
+    assert.equal(result?.handled, true);
+    assert.match(reply.delivered[0].text, /Permission active/);
+  } finally { await clearActiveRegistry(f.registry); await core.close(); }
+});
+
+
+for (const failure of ['lost-ack', 'revoked-owner', 'retired-turn']) {
+  test(`SDK12 ${failure} never promotes unknown delivery or resends the proposal`, { timeout: 30000 }, async () => {
+    const core = await permissionHttpFixture({ owner });
+    const f = registry(core);
+    const controls = { sent: [], lose: failure === 'lost-ack' };
+    try {
+      channel(f, controls);
+      const flow = registerNativePermissionConversation(f.api, f.options);
+      const input = turn('Manage money', 'failed-objective', null);
+      if (failure === 'revoked-owner') controls.onPrepare = () => { f.config.commands.ownerAllowFrom = ['+15555550199']; };
+      if (failure === 'retired-turn') controls.onPrepare = () => { input.state.current = false; };
+      const native = objectiveContext(core, f, input);
+      const intent = { requestId: 'failed-proposal', resourceId: core.resource.resource_id,
+        scope: { tabs: { kind: 'all' }, actions: ['read'] }, renew: false, replacePending: false };
+      assert.equal((await flow.propose(native, intent)).status, 'unconfirmed');
+      assert.equal(controls.sent.length, failure === 'lost-ack' ? 1 : 0);
+      const retained = await core.controller.inspectProposal('failed-proposal');
+      assert.equal(retained.deliveries.some(item => item.state === 'sent'), false);
+      assert.equal((await core.controller.inspect(core.resource.resource_id)).status, 'not_granted');
+      const fresh = turn('Manage money', 'retry-objective', null);
+      f.config.commands.ownerAllowFrom = [owner];
+      assert.equal((await flow.propose(objectiveContext(core, f, fresh), intent)).status, 'retained');
+      assert.equal(controls.sent.length, failure === 'lost-ack' ? 1 : 0);
+    } finally { await clearActiveRegistry(f.registry); await core.close(); }
+  });
+}
+
+test('SDK12 plain yes without a pending proposal falls through after authenticated Core refusal', { timeout: 30000 }, async () => {
+  const core = await permissionHttpFixture({ owner });
+  try {
+    const f = registry(core);
+    registerNativePermissionConversation(f.api, f.options);
+    const input = turn('yes', 'ordinary-chat', null);
+    assert.equal(await f.runner.runReplyDispatch(input.event, input.context), undefined);
+    assert.equal(input.state.adopted, 1);
+    assert.equal(input.queued.length, 0);
+    assert.equal(input.state.processed, 0);
+  } finally { await core.close(); }
+});
+
+for (const invalid of ['missing-custody', 'wire-context', 'group', 'foreign-agent', 'foreign-route', 'nonowner', 'unrelated-chat']) {
+  test(`SDK12 ${invalid} cannot submit a Core decision`, { timeout: 30000 }, async () => {
+    const core = await permissionHttpFixture({ owner });
+    const original = globalThis.fetch;
+    let posts = 0;
+    try {
+      const f = registry(core);
+      registerNativePermissionConversation(f.api, f.options);
+      const input = turn();
+      if (invalid === 'missing-custody') delete input.context.turnAdoption;
+      if (invalid === 'wire-context') input.context = JSON.parse(JSON.stringify(input.context));
+      if (invalid === 'group') input.event.ctx.ChatType = 'group';
+      if (invalid === 'foreign-agent') { input.event.sessionKey = 'agent:foreign:owner'; input.event.ctx.SessionKey = input.event.sessionKey; }
+      if (invalid === 'foreign-route') input.event.originatingTo = '+15555550199';
+      if (invalid === 'nonowner') f.config.commands.ownerAllowFrom = ['+15555550199'];
+      if (invalid === 'unrelated-chat') input.event.ctx.RawBody = 'Please explain this spreadsheet';
+      globalThis.fetch = async (url, init) => { if (String(url).startsWith(core.url) && init?.method === 'POST') posts++; return original(url, init); };
+      assert.equal(await f.runner.runReplyDispatch(input.event, input.context), undefined);
+      assert.equal(posts, 0);
+      assert.equal(input.state.adopted, 0);
+      assert.equal(input.queued.length, 0);
+    } finally { globalThis.fetch = original; await core.close(); }
+  });
+}
+
+for (const retired of ['owner', 'custody', 'config']) {
+  test(`SDK12 ${retired} retirement during Core challenge prevents POST and ordinary model fallback`, { timeout: 30000 }, async () => {
+    const core = await permissionHttpFixture({ owner });
+    const original = globalThis.fetch;
+    let posts = 0;
+    try {
+      const f = registry(core);
+      registerNativePermissionConversation(f.api, f.options);
+      const input = turn();
+      globalThis.fetch = async (url, init) => {
+        if (String(url).startsWith(core.url) && init?.method === 'POST') posts++;
+        const response = await original(url, init);
+        if (String(url).startsWith(core.url) && String(url).endsWith('/challenge')) {
+          if (retired === 'owner') {
+            f.config.commands.ownerAllowFrom = ['+15555550199'];
+            f.config.commands.allowFrom = { whatsapp: ['*'] };
+          } else if (retired === 'config') f.config.logging = { level: 'silent' };
+          else input.state.current = false;
+        }
+        return response;
+      };
+      const result = await f.runner.runReplyDispatch(input.event, input.context);
+      assert.equal(result?.handled, true);
+      assert.equal(posts, 0);
+      assert.equal(input.queued.length, 0);
+    } finally { globalThis.fetch = original; await core.close(); }
+  });
+}
+
+test('SDK12 registration rejects older host versions before binding hooks', { timeout: 30000 }, async () => {
+  const core = await permissionHttpFixture({ owner });
+  try {
+    const f = registry(core, '2026.10.7');
+    assert.throws(() => registerNativePermissionConversation(f.api, f.options), { message: 'PERMISSION_HOST_UNSUPPORTED' });
+    assert.equal(f.registry.typedHooks.length, 0);
+  } finally { await core.close(); }
+});
+
+
+test('SDK12 owner bookkeeping failure cannot reopen a committed approval to model dispatch', { timeout: 30000 }, async () => {
+  const core = await permissionHttpFixture({ owner });
+  try {
+    await seed(core);
+    const f = registry(core);
+    registerNativePermissionConversation(f.api, f.options);
+    const input = turn();
+    input.context.recordProcessed = () => { throw new Error('Synthetic host bookkeeping failure'); };
+    const result = await f.runner.runReplyDispatch(input.event, input.context);
+    assert.equal(result?.handled, true);
+    assert.equal(input.state.idle, 1);
+    assert.equal((await core.controller.inspect(core.resource.resource_id)).status, 'active');
+  } finally { await core.close(); }
+});
+
+test('SDK12 reply custody invalidates when config changes during settled delivery', { timeout: 30000 }, async () => {
+  const core = await permissionHttpFixture({ owner });
+  try {
+    await seed(core);
+    const f = registry(core);
+    registerNativePermissionConversation(f.api, f.options);
+    const input = turn();
+    const original = input.context.dispatcher.waitForIdle;
+    input.context.dispatcher.waitForIdle = async () => {
+      f.config.commands.ownerAllowFrom = ['+15555550199'];
+      await original();
+    };
+    const result = await f.runner.runReplyDispatch(input.event, input.context);
+    assert.equal(result?.handled, true);
+    assert.equal(result.queuedFinal, false);
+    assert.equal(input.delivered.length, 0);
+    assert.equal((await core.controller.inspect(core.resource.resource_id)).status, 'active');
+  } finally { await core.close(); }
+});
+
+
+test('SDK12 a stalled dispatcher is consumed before the hook timeout and late delivery is fenced', { timeout: 15000 }, async () => {
+  const core = await permissionHttpFixture({ owner });
+  let release;
+  try {
+    await seed(core);
+    const f = registry(core);
+    registerNativePermissionConversation(f.api, f.options);
+    const input = turn();
+    const original = input.context.dispatcher.waitForIdle;
+    input.context.dispatcher.waitForIdle = async () => {
+      await new Promise(resolve => { release = resolve; });
+      await original();
+    };
+    const started = Date.now();
+    const result = await f.runner.runReplyDispatch(input.event, input.context);
+    assert.deepEqual(result, { handled: true, queuedFinal: false, counts: { tool: 0, block: 0, final: 0 } });
+    assert.ok(Date.now() - started < 5800);
+    assert.equal(input.state.processed, 1);
+    assert.equal(input.state.idle, 1);
+    assert.equal((await core.controller.inspect(core.resource.resource_id)).status, 'active');
+    assert.equal(typeof release, 'function');
+    release();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(input.delivered.length, 0);
+    assert.equal(input.state.processed, 1);
+    assert.equal(input.state.idle, 1);
+  } finally { release?.(); await core.close(); }
+});
+
+test('SDK12 refuses mixed host compositions before registering any hook', { timeout: 30000 }, async () => {
+  const core = await permissionHttpFixture({ owner });
+  try {
+    const f = registry(core);
+    assert.throws(() => registerNativePermissionConversation(f.api, { ...f.options, host: {} }), { message: 'PERMISSION_CONFIGURATION_MISMATCH' });
+    assert.equal(f.registry.typedHooks.length, 0);
+  } finally { await core.close(); }
+});

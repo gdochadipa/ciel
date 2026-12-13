@@ -18,7 +18,8 @@ async fn permission_controller_fixture() {
     );
     let directory = tempfile::tempdir().unwrap();
     let binding = PermissionBinding {
-        owner: "owner".into(),
+        owner: std::env::var("CIEL_PERMISSION_HTTP_FIXTURE_OWNER")
+            .unwrap_or_else(|_| "owner".into()),
         agent: "agent".into(),
         deployment: "deployment".into(),
     };

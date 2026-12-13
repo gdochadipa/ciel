@@ -1,0 +1,25 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": [
+      "ES2023",
+      "DOM"
+    ],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": [
+      "node"
+    ],
+    "paths": {
+      "openclaw/plugin-sdk/*": [
+        "./node_modules/openclaw/dist/plugin-sdk/*"
+      ]
+    }
+  },
+  "files": [
+    "../../plugins/secretary-tools/src/permission-conversation/index.ts"
+  ]
+}

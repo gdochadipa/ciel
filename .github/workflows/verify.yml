@@ -55,6 +55,8 @@ jobs:
         run: cargo fetch --locked
       - name: Install locked JavaScript dependencies
         run: bun install --frozen-lockfile
+      - name: Install locked SDK12 host-conformance dependencies
+        run: npm ci --prefix tests/openclaw-sdk12 --ignore-scripts --no-audit --no-fund
       - name: Verify local behavior
         run: bash scripts/ci-verify.sh
       - name: Install pinned Postman CLI without lifecycle scripts
