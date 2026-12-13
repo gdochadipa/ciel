@@ -1,4 +1,3 @@
-"""Exercise failure diagnostics through the real CI wrapper, never provider payloads."""
 import subprocess
 import tempfile
 import unittest
