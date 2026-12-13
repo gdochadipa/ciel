@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -72,7 +73,7 @@ test('SDK12 reply_dispatch uses fresh public owner policy and real Core consent'
   try {
     await seed(core);
     const f = registry(core);
-    registerNativePermissionConversation(f.api, f.options);
+    await registerNativePermissionConversation(f.api, f.options);
     assert.deepEqual(f.registry.diagnostics, []);
     const input = turn();
     const result = await f.runner.runReplyDispatch(input.event, input.context);
@@ -133,7 +134,8 @@ test('SDK12 native proposal uses observed SDK platform IDs before accepting a re
   const controls = { sent: [], lose: false };
   try {
     channel(f, controls);
-    const flow = registerNativePermissionConversation(f.api, f.options);
+    const flow = await registerNativePermissionConversation(f.api, f.options);
+    assert.equal(controls.sent.length, 0);
     const input = turn('Manage my money', 'objective', null);
     const status = await flow.propose(objectiveContext(core, f, input), { requestId: 'native-proposal', resourceId: core.resource.resource_id,
       scope: { tabs: { kind: 'all' }, actions: ['read'] }, renew: false, replacePending: false });
@@ -157,7 +159,7 @@ for (const failure of ['lost-ack', 'revoked-owner', 'retired-turn']) {
     const controls = { sent: [], lose: failure === 'lost-ack' };
     try {
       channel(f, controls);
-      const flow = registerNativePermissionConversation(f.api, f.options);
+      const flow = await registerNativePermissionConversation(f.api, f.options);
       const input = turn('Manage money', 'failed-objective', null);
       if (failure === 'revoked-owner') controls.onPrepare = () => { f.config.commands.ownerAllowFrom = ['+15555550199']; };
       if (failure === 'retired-turn') controls.onPrepare = () => { input.state.current = false; };
@@ -181,7 +183,7 @@ test('SDK12 plain yes without a pending proposal falls through after authenticat
   const core = await permissionHttpFixture({ owner });
   try {
     const f = registry(core);
-    registerNativePermissionConversation(f.api, f.options);
+    await registerNativePermissionConversation(f.api, f.options);
     const input = turn('yes', 'ordinary-chat', null);
     assert.equal(await f.runner.runReplyDispatch(input.event, input.context), undefined);
     assert.equal(input.state.adopted, 1);
@@ -197,7 +199,7 @@ for (const invalid of ['missing-custody', 'wire-context', 'group', 'foreign-agen
     let posts = 0;
     try {
       const f = registry(core);
-      registerNativePermissionConversation(f.api, f.options);
+      await registerNativePermissionConversation(f.api, f.options);
       const input = turn();
       if (invalid === 'missing-custody') delete input.context.turnAdoption;
       if (invalid === 'wire-context') input.context = JSON.parse(JSON.stringify(input.context));
@@ -222,7 +224,7 @@ for (const retired of ['owner', 'custody', 'config']) {
     let posts = 0;
     try {
       const f = registry(core);
-      registerNativePermissionConversation(f.api, f.options);
+      await registerNativePermissionConversation(f.api, f.options);
       const input = turn();
       globalThis.fetch = async (url, init) => {
         if (String(url).startsWith(core.url) && init?.method === 'POST') posts++;
@@ -259,7 +261,7 @@ test('SDK12 owner bookkeeping failure cannot reopen a committed approval to mode
   try {
     await seed(core);
     const f = registry(core);
-    registerNativePermissionConversation(f.api, f.options);
+    await registerNativePermissionConversation(f.api, f.options);
     const input = turn();
     input.context.recordProcessed = () => { throw new Error('Synthetic host bookkeeping failure'); };
     const result = await f.runner.runReplyDispatch(input.event, input.context);
@@ -274,7 +276,7 @@ test('SDK12 reply custody invalidates when config changes during settled deliver
   try {
     await seed(core);
     const f = registry(core);
-    registerNativePermissionConversation(f.api, f.options);
+    await registerNativePermissionConversation(f.api, f.options);
     const input = turn();
     const original = input.context.dispatcher.waitForIdle;
     input.context.dispatcher.waitForIdle = async () => {
@@ -296,7 +298,7 @@ test('SDK12 a stalled dispatcher is consumed before the hook timeout and late de
   try {
     await seed(core);
     const f = registry(core);
-    registerNativePermissionConversation(f.api, f.options);
+    await registerNativePermissionConversation(f.api, f.options);
     const input = turn();
     const original = input.context.dispatcher.waitForIdle;
     input.context.dispatcher.waitForIdle = async () => {
@@ -336,7 +338,7 @@ test('SDK12 retains 64 live frames and consumes overflow without evicting or reo
   const allEntered = new Promise(resolve => { ready = resolve; });
   try {
     const f = registry(core);
-    registerNativePermissionConversation(f.api, f.options);
+    await registerNativePermissionConversation(f.api, f.options);
     globalThis.fetch = (url, init) => {
       if (!String(url).startsWith(core.url)) return original(url, init);
       if (init?.method === 'POST') posts++;
@@ -363,4 +365,53 @@ test('SDK12 retains 64 live frames and consumes overflow without evicting or reo
     for (const result of await Promise.all(pending)) assert.equal(result?.handled, true);
     assert.equal(posts, 0);
   } finally { await Promise.allSettled(pending); globalThis.fetch = original; await core.close(); }
+});
+
+
+test('SDK12 cold sender initialization completes before the proposal deadline starts', { timeout: 30000 }, () => {
+  const environment = { ...process.env, CIEL_SDK12_DELAY_COLD_START: '1' };
+  delete environment.NODE_TEST_CONTEXT;
+  const child = spawnSync(process.execPath, ['--import', fileURLToPath(new URL('./resolve.mjs', import.meta.url)),
+    '--test', '--test-name-pattern=^SDK12 native proposal uses observed SDK platform IDs', fileURLToPath(import.meta.url)], {
+    env: environment, encoding: 'utf8', timeout: 25000, maxBuffer: 2 * 1024 * 1024,
+  });
+  assert.match(child.stdout, /SDK12 native proposal uses observed SDK platform IDs/);
+  assert.match(child.stdout, /tests 1(?:\n|\r)/);
+  assert.equal(child.status, 0, child.stdout + child.stderr);
+});
+
+test('SDK12 registration reserves the instance until sender initialization finishes', { timeout: 30000 }, async () => {
+  const core = await permissionHttpFixture({ owner });
+  const original = globalThis.fetch;
+  let coreRequests = 0;
+  globalThis.fetch = (url, init) => {
+    if (String(url).startsWith(core.url)) coreRequests++;
+    return original(url, init);
+  };
+  try {
+    const f = registry(core);
+    const ready = registerNativePermissionConversation(f.api, f.options);
+    assert.equal(f.registry.typedHooks.length, 0);
+    assert.throws(() => registerNativePermissionConversation(f.api, f.options), { message: 'PERMISSION_ALREADY_REGISTERED' });
+    await ready;
+    assert.equal(f.registry.typedHooks.length, 1);
+    assert.equal(coreRequests, 0);
+  } finally { globalThis.fetch = original; await core.close(); }
+});
+
+test('SDK12 failed sender initialization leaves no decision hook or Core request', { timeout: 30000 }, async () => {
+  const core = await permissionHttpFixture({ owner });
+  const original = globalThis.fetch;
+  let coreRequests = 0;
+  globalThis.fetch = (url, init) => {
+    if (String(url).startsWith(core.url)) coreRequests++;
+    return original(url, init);
+  };
+  try {
+    const f = registry(core);
+    f.config.plugins.enabled = false;
+    await assert.rejects(registerNativePermissionConversation(f.api, f.options), { message: 'PERMISSION_HOST_UNAVAILABLE' });
+    assert.equal(f.registry.typedHooks.length, 0);
+    assert.equal(coreRequests, 0);
+  } finally { globalThis.fetch = original; await core.close(); }
 });

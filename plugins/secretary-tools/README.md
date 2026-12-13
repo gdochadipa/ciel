@@ -259,12 +259,15 @@ The distribution exports a nonblocking permission-conversation adapter for trust
 host composition. It supports Indonesian/English decision labels, complete bounded
 summaries, a current-consent inspection menu and durable delivery/reply recovery.
 The ordinary plugin entry does not enable it. Trusted registration may select
-`sdk12: {routes, language}` for the concrete SDK 2026.12.3 host adapter, or supply
+`sdk12: {routes, language}` for the concrete SDK 2026.12.3 host adapter (await its
+registration promise before exposing the conversation), or supply
 an injected `host` for the legacy integration. SDK12 requires genuine native
 `reply_dispatch` custody, fresh owner policy and explicit private routes; older
 hosts refuse that mode. Its observed sender uses version-pinned internal producer
 guards on a public SDK API. Hook sender/session strings alone do not establish
-owner authority. Bootstrap/model tool wiring and live qualification are pending. Trusted composition can supply the consent-only HTTP controller
+owner authority. Sender startup loads the runtime without sending and is bounded separately from
+the four-second proposal deadline. Bootstrap/model tool wiring and live qualification
+are pending. Trusted composition can supply the consent-only HTTP controller
 using native-only `transport: {coreUrl?, key}`; each request rechecks the admitted
 invocation and authenticates Core responses. See the
 [controller contract](../../contracts/permission-controller.md). These exports do

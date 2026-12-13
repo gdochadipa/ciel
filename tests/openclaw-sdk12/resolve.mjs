@@ -24,6 +24,14 @@ registerHooks({
       if (source.split('function createPluginRegistry(').length !== 2) throw new Error('SDK factory anchor drifted');
       return { ...result, source: source + '\nexport { createPluginRegistry as __cielTestRegistry };\n' };
     }
+    if (process.env.CIEL_SDK12_DELAY_COLD_START === '1'
+        && url === pathToFileURL(join(sdk, 'dist/channel-outbound-B9FQxl54.mjs')).href) {
+      const source = typeof result.source === 'string' ? result.source : Buffer.from(result.source).toString();
+      const anchor = 'createLazyRuntimeModule(()=>import(`./runtime-ChyN-d2A.mjs`))';
+      if (source.split(anchor).length !== 2) throw new Error('SDK cold-load anchor drifted');
+      return { ...result, source: source.replace(anchor,
+        'createLazyRuntimeModule(async()=>{await new Promise(resolve=>setTimeout(resolve,4500));return import(`./runtime-ChyN-d2A.mjs`)})') };
+    }
     return result;
   },
 });

@@ -54,6 +54,32 @@ export class SdkPermissionHost implements PermissionConversationHost {
         || this.routes.some((value, index) => this.routes.slice(0, index).some(other => sameRoute(other, value)))) unavailable();
   }
 
+  async initializeSender(): Promise<void> {
+    const selected = this.routes[0];
+    if (selected === undefined) unavailable();
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        const error = new Error('PERMISSION_HOST_STARTUP_TIMEOUT');
+        abort.abort(error);
+        reject(error);
+      }, 15000);
+    });
+    try {
+      // Public SDK context construction loads its sender runtime without calling context.send.
+      await Promise.race([Promise.resolve(functionField(outbound, 'withDurableMessageSendContext')({
+        cfg: this.config(), channel: selected.channel, to: selected.conversation,
+        accountId: selected.account, payloads: [], durability: 'best_effort', signal: abort.signal,
+      }, async () => {})), expired]);
+      abort.signal.throwIfAborted();
+      this.config();
+    } finally {
+      clearTimeout(timer);
+      abort.abort();
+    }
+  }
+
   private config(): unknown {
     const cfg = this.api.runtime.config.current();
     const plugins = record(record(cfg).plugins);

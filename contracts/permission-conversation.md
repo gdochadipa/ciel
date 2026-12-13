@@ -17,10 +17,17 @@ identity and either a native-only `PermissionController` or
 - `host: PermissionConversationHost` retains the injected host and `before_dispatch`
   integration for the legacy SDK 2026.10.7 baseline.
 - `sdk12: {routes, language}` selects the concrete **2026.12.3 only** adapter and
-  `reply_dispatch`. Configure one to eight distinct private routes for the selected
+  `reply_dispatch`. This mode returns a promise: **await registration before
+  exposing the conversation or accepting decisions**. It initializes the SDK sender
+  runtime through public context construction without calling `context.send`, before
+  starting any proposal deadline. Configure one to eight distinct private routes for the selected
   host; language is `id` or `en`. Older or other host versions fail registration
   with `PERMISSION_HOST_UNSUPPORTED` before binding hooks.
 
+Sender startup has a separate fifteen-second bound. Failed/timed-out startup binds
+no decision hook and makes no Core request or channel send; retry requires a fresh
+plugin instance. The instance is reserved while startup is pending, so duplicate
+registration cannot race it. Legacy injected registration remains synchronous.
 Duplicate/mixed registration is rejected. No model argument, source text or JSON
 plugin configuration supplies native credentials or authority. The stock plugin
 entry still does not call this registration. Production opt-in/bootstrap, model
@@ -156,6 +163,9 @@ Legacy integration tests use the locked SDK 2026.10.7 registry/hook runner.
 Isolated `tests/openclaw-sdk12` uses an exact npm lock for 2026.12.3 and public SDK
 owner resolution/sending, real SDK hook execution and actual Core HTTP/HMAC/SQLite.
 Test-only loading exports the SDK's unchanged internal registry factory in memory;
+a child-process scheduling fixture can delay only the SDK runtime's first load by
+4.5 seconds to reproduce cold-start deadline loss (no SDK sender implementation is
+replaced). The test requires the real positive case to run, then checks its outcome;
 test internals select its hook/registry lifecycle. Production imports public SDK
 modules only. Authorization loads lazily when the Node host adapter is invoked,
 so the legacy built entry remains loadable in pinned Bun 1.2.21. Both source and

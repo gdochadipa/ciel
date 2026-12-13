@@ -244,7 +244,9 @@ export class NativePermissionConversation {
 
 const registrations = new WeakSet<OpenClawPluginApi>();
 /** The caller supplies qualified ingress/delivery; SDK callback fields alone do not. */
-export function registerNativePermissionConversation(api: OpenClawPluginApi, options: NativePermissionOptions | SdkNativePermissionOptions): NativePermissionConversation {
+export function registerNativePermissionConversation(api: OpenClawPluginApi, options: NativePermissionOptions): NativePermissionConversation;
+export function registerNativePermissionConversation(api: OpenClawPluginApi, options: SdkNativePermissionOptions): Promise<NativePermissionConversation>;
+export function registerNativePermissionConversation(api: OpenClawPluginApi, options: NativePermissionOptions | SdkNativePermissionOptions): NativePermissionConversation | Promise<NativePermissionConversation> {
   if (registrations.has(api)) throw new Error('PERMISSION_ALREADY_REGISTERED');
   if (api.id !== 'secretary-tools' || api.pluginConfig?.owner !== options.binding.owner) throw new Error('PERMISSION_CONFIGURATION_MISMATCH');
   if ('sdk12' in options && options.host !== undefined) throw new Error('PERMISSION_CONFIGURATION_MISMATCH');
@@ -253,10 +255,13 @@ export function registerNativePermissionConversation(api: OpenClawPluginApi, opt
   if (host === undefined) throw new Error('PERMISSION_CONFIGURATION_MISMATCH');
   const conversation = new NativePermissionConversation({ ...options, host });
   if (sdkHost !== undefined) {
-    api.on('reply_dispatch', (event, context) => sdkHost.dispatch(conversation, event, context), { registrationId: 'ciel-native-permission-conversation', priority: 1000, timeoutMs: 6000 });
-  } else {
-    api.on('before_dispatch', (event, context) => conversation.handle(event, context), { registrationId: 'ciel-native-permission-conversation', priority: 1000, timeoutMs: 6000 });
+    registrations.add(api);
+    return sdkHost.initializeSender().then(() => {
+      api.on('reply_dispatch', (event, context) => sdkHost.dispatch(conversation, event, context), { registrationId: 'ciel-native-permission-conversation', priority: 1000, timeoutMs: 6000 });
+      return conversation;
+    });
   }
+  api.on('before_dispatch', (event, context) => conversation.handle(event, context), { registrationId: 'ciel-native-permission-conversation', priority: 1000, timeoutMs: 6000 });
   registrations.add(api);
   return conversation;
 }
