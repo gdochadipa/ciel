@@ -15,6 +15,7 @@ if [[ "$(uname -s)" == Linux ]]; then
   python3 -B scripts/verify_permission_profile.py
 fi
 bun run build
+bun run --cwd plugins/secretary-tools check:entry:bun
 bun run validate
 SECRETARY_HTTP_TESTS=1 bun run test
 bun test scripts/acceptance.test.ts

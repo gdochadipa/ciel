@@ -327,3 +327,40 @@ test('SDK12 refuses mixed host compositions before registering any hook', { time
     assert.equal(f.registry.typedHooks.length, 0);
   } finally { await core.close(); }
 });
+
+test('SDK12 retains 64 live frames and consumes overflow without evicting or reopening it', { timeout: 15000 }, async () => {
+  const core = await permissionHttpFixture({ owner });
+  const original = globalThis.fetch;
+  const pending = [];
+  let challenges = 0, posts = 0, ready;
+  const allEntered = new Promise(resolve => { ready = resolve; });
+  try {
+    const f = registry(core);
+    registerNativePermissionConversation(f.api, f.options);
+    globalThis.fetch = (url, init) => {
+      if (!String(url).startsWith(core.url)) return original(url, init);
+      if (init?.method === 'POST') posts++;
+      challenges++;
+      if (challenges === 64) ready();
+      return new Promise((_resolve, reject) => {
+        init.signal.throwIfAborted();
+        init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+      });
+    };
+    for (let index = 0; index < 64; index++) {
+      const input = turn('allow', `pending-${index}`, null);
+      pending.push(f.runner.runReplyDispatch(input.event, input.context));
+    }
+    await allEntered;
+    const overflow = turn('allow', 'overflow', null);
+    assert.deepEqual(await f.runner.runReplyDispatch(overflow.event, overflow.context),
+      { handled: true, queuedFinal: false, counts: { tool: 0, block: 0, final: 0 } });
+    assert.equal(challenges, 64);
+    assert.equal(posts, 0);
+    assert.equal(overflow.state.adopted, 0);
+    assert.equal(overflow.state.processed, 1);
+    assert.equal(overflow.state.idle, 1);
+    for (const result of await Promise.all(pending)) assert.equal(result?.handled, true);
+    assert.equal(posts, 0);
+  } finally { await Promise.allSettled(pending); globalThis.fetch = original; await core.close(); }
+});

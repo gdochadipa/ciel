@@ -157,7 +157,9 @@ Isolated `tests/openclaw-sdk12` uses an exact npm lock for 2026.12.3 and public 
 owner resolution/sending, real SDK hook execution and actual Core HTTP/HMAC/SQLite.
 Test-only loading exports the SDK's unchanged internal registry factory in memory;
 test internals select its hook/registry lifecycle. Production imports public SDK
-modules only. Native custody, routes and channel delivery are synthetic fixtures.
+modules only. Authorization loads lazily when the Node host adapter is invoked,
+so the legacy built entry remains loadable in pinned Bun 1.2.21. Both source and
+full verification include that built-entry load check. Native custody, routes and channel delivery are synthetic fixtures.
 The HTTP fixture's configurable owner is test-only, guarded and never a runtime
 bypass. These results do not qualify live native owner/private ingress, platform
 receipt identity, Linux protection, live Google access or the ordinary entry on

@@ -20,7 +20,8 @@
     "bundle": "bun run check:package && bun ./scripts/bundle.ts",
     "pack": "bun run build && bun run validate && openclaw plugins pack --root . --out ./dist/secretary-tools.tgz --json",
     "check:types": "tsc --project tsconfig.json",
-    "check:types:sdk12": "tsc --project ../../tests/openclaw-sdk12/tsconfig.json"
+    "check:types:sdk12": "tsc --project ../../tests/openclaw-sdk12/tsconfig.json",
+    "check:entry:bun": "bun -e 'const { default: entry } = await import(\"./dist/index.js\"); if (typeof entry.register !== \"function\") throw new Error(\"BUILT_ENTRY_REQUIRED\");'"
   },
   "peerDependencies": {
     "openclaw": "2026.10.7 || 2026.12.3"

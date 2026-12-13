@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/plugin-entry';
-import * as ownerPolicy from 'openclaw/plugin-sdk/command-auth-native';
 import * as outbound from 'openclaw/plugin-sdk/channel-outbound';
 import { resolveAgentIdFromSessionKey } from 'openclaw/plugin-sdk/routing';
 import { admitPermissionContext } from './authority.js';
@@ -41,12 +40,10 @@ export class SdkPermissionHost implements PermissionConversationHost {
   private readonly language: PermissionLanguage;
   private readonly frames = new WeakMap<object, NativeFrame>();
   private inflight = 0;
-  private readonly resolveOwner: (...args: unknown[]) => unknown;
   private readonly sendBatch: (...args: unknown[]) => unknown;
 
   constructor(private readonly api: OpenClawPluginApi, private readonly hostId: string, options: SdkPermissionHostOptions, expected: PermissionBinding) {
     if (api.runtime.version !== '2026.12.3') throw new Error('PERMISSION_HOST_UNSUPPORTED');
-    this.resolveOwner = functionField(ownerPolicy, 'resolveCommandAuthorizationAsync');
     this.sendBatch = functionField(outbound, 'sendDurableMessageBatch');
     this.expected = binding(expected);
     if (!Array.isArray(options.routes) || options.routes.length === 0 || options.routes.length > 8
@@ -70,11 +67,15 @@ export class SdkPermissionHost implements PermissionConversationHost {
   private async owner(frame: NativeFrame, signal: AbortSignal): Promise<void> {
     signal.throwIfAborted();
     frame.assertCurrent();
+    // SDK authorization requires Node APIs absent in legacy Bun verification; load it only here.
+    const ownerPolicy = await import('openclaw/plugin-sdk/command-auth-native');
+    signal.throwIfAborted();
+    frame.assertCurrent();
     // Fixed admitted-owner symbols and OwnerAllowFrom snapshots must not bypass fresh policy.
     const ctx = frame.input;
     const cfg = this.config();
     const stamp = this.policyStamp(cfg);
-    const authorized = record(await this.resolveOwner({ ctx, cfg, commandAuthorized: false }));
+    const authorized = record(await functionField(ownerPolicy, 'resolveCommandAuthorizationAsync')({ ctx, cfg, commandAuthorized: false }));
     signal.throwIfAborted();
     frame.assertCurrent();
     if (typeof authorized.senderIsOwner !== 'boolean') unavailable();
@@ -213,7 +214,12 @@ export class SdkPermissionHost implements PermissionConversationHost {
       if (!decisionText(record(record(event).ctx).RawBody)) return undefined;
       frame = this.frame(event, context);
     } catch { return undefined; }
-    if (this.inflight >= MAX_FRAMES) { frame.active = false; frame.deadline.abort(); return handled(false); }
+    if (this.inflight >= MAX_FRAMES) {
+      frame.active = false;
+      frame.deadline.abort();
+      this.finishDispatch(frame);
+      return handled(false);
+    }
     const token = {};
     this.frames.set(token, frame);
     this.inflight++;

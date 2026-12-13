@@ -26,6 +26,7 @@ jobs:
           bun test plugins/secretary-tools/test
           bun test scripts/acceptance.test.ts
           bun run --cwd plugins/secretary-tools bundle
+          bun run --cwd plugins/secretary-tools check:entry:bun
   verify:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
