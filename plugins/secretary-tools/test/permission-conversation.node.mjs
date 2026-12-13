@@ -1,5 +1,6 @@
 // Actual locked SDK claiming hooks + real Rust bus/SQLite; host authority/delivery are synthetic.
 import { test, after } from 'node:test';
+import { createHmac } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -7,7 +8,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { permissionHttpFixture } from './helpers/permission-http-fixture.mjs';
 import { permissionCoreFixture } from './helpers/permission-core-fixture.mjs';
-import { NativePermissionConversation, registerNativePermissionConversation } from '../dist/index.js';
+import { PermissionControllerError, NativePermissionConversation, registerNativePermissionConversation } from '../dist/index.js';
 
 const state = await mkdtemp(join(tmpdir(), 'ciel-permission-sdk-'));
 const saved = new Map(['OPENCLAW_STATE_DIR', 'OPENCLAW_CONFIG_PATH'].map(key => [key, process.env[key]]));
@@ -856,4 +857,166 @@ test('HTTP transport configuration rejects non-loopback and credential-bearing d
     }
     assert.equal(requests, 0);
   } finally { globalThis.fetch = original; await core.close(); }
+});
+
+
+function permissionMac(key, ...parts) {
+  const context = createHmac('sha256', key);
+  for (const part of parts) context.update(part);
+  return context.digest('hex');
+}
+
+for (const size of [32768, 32769]) {
+  for (const phase of ['challenge', 'response']) {
+    test(`HTTP ${phase} enforces its byte boundary at ${size}`, { timeout: 30000 }, async () => {
+      const core = await permissionHttpFixture();
+      const f = fixture(core, undefined, core.transport);
+      const original = globalThis.fetch;
+      let posts = 0;
+      try {
+        globalThis.fetch = async (input, init) => {
+          if (init?.method === 'POST') posts++;
+          const response = await original(input, init);
+          if (!String(input).startsWith(core.url)) return response;
+          const selected = phase === 'challenge' ? String(input).endsWith('/challenge') : init?.method === 'POST';
+          if (!selected) return response;
+          const body = await response.text();
+          const padded = body + ' '.repeat(size - Buffer.byteLength(body));
+          const headers = new Headers(response.headers);
+          if (phase === 'response') {
+            const frame = JSON.parse(init.body);
+            headers.set('x-ciel-permission-proof', permissionMac(core.transport.key,
+              'ciel.permission.response.v1\0native\0', frame.generation, '\0', frame.nonce, '\0', String(response.status), '\0', padded));
+          }
+          return new Response(padded, { status: response.status, headers });
+        };
+        const result = await f.run(reply(core, 'byte-boundary', 'yes', null));
+        if (size === 32768) {
+          assert.equal(result, undefined);
+          assert.equal(f.downstream(), 1);
+        } else {
+          assert.equal(result?.handled, true);
+          assert.match(result.text, /cannot yet confirm/);
+          assert.equal(f.downstream(), 0);
+        }
+        assert.equal(posts, phase === 'challenge' && size > 32768 ? 0 : 1);
+      } finally { globalThis.fetch = original; f.close(); await core.close(); }
+    });
+  }
+}
+
+test('HTTP captured-response cannot turn a new owner reply into an authenticated result', { timeout: 30000 }, async () => {
+  const core = await permissionHttpFixture();
+  const f = fixture(core, undefined, core.transport);
+  const original = globalThis.fetch;
+  let captured, posts = 0, dispatched = 0;
+  try {
+    globalThis.fetch = async (input, init) => {
+      if (!String(input).startsWith(core.url) || init?.method !== 'POST') return original(input, init);
+      posts++;
+      if (captured !== undefined) return new Response(captured.body, captured.options);
+      const response = await original(input, init);
+      dispatched++;
+      captured = { body: await response.text(), options: { status: response.status, headers: new Headers(response.headers) } };
+      return new Response(captured.body, captured.options);
+    };
+    assert.equal(await f.run(reply(core, 'first-authenticated-reply', 'yes', null)), undefined);
+    assert.equal(f.downstream(), 1);
+    const result = await f.run(reply(core, 'new-owner-reply', 'yes', null));
+    assert.equal(result?.handled, true);
+    assert.match(result.text, /cannot yet confirm/);
+    assert.equal(posts, 2);
+    assert.equal(dispatched, 1);
+    assert.equal(f.downstream(), 1);
+  } finally { globalThis.fetch = original; f.close(); await core.close(); }
+});
+
+test('HTTP status proof is verified before classifying an ordinary Core error', { timeout: 30000 }, async () => {
+  const core = await permissionHttpFixture();
+  const f = fixture(core, undefined, core.transport);
+  const original = globalThis.fetch;
+  let posts = 0;
+  try {
+    await assert.rejects(f.flow.menu(nativeContext(core).context, ['missing']), error =>
+      error instanceof PermissionControllerError && error.code === 'permission_resource_not_found');
+    globalThis.fetch = async (input, init) => {
+      const response = await original(input, init);
+      if (!String(input).startsWith(core.url) || init?.method !== 'POST') return response;
+      posts++;
+      assert.equal(response.status, 404);
+      return new Response(await response.text(), { status: 409, headers: new Headers(response.headers) });
+    };
+    await assert.rejects(f.flow.menu(nativeContext(core).context, ['missing']), { message: 'PERMISSION_TRANSPORT_UNKNOWN' });
+    assert.equal(posts, 1);
+    assert.equal(f.downstream(), 0);
+  } finally { globalThis.fetch = original; f.close(); await core.close(); }
+});
+
+for (const generation of ['AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA', 'urn:uuid:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa']) {
+  test(`native HTTP rejects noncanonical generation ${generation.split(':')[0]}`, { timeout: 30000 }, async () => {
+    const core = await permissionHttpFixture();
+    const f = fixture(core, undefined, core.transport);
+    const original = globalThis.fetch;
+    let posts = 0;
+    try {
+      globalThis.fetch = async (input, init) => {
+        if (init?.method === 'POST') posts++;
+        if (String(input).startsWith(core.url) && String(input).endsWith('/challenge')) {
+          const proof = permissionMac(core.transport.key, 'ciel.permission.server.v1\0native\0', generation,
+            '\0', core.binding.owner, '\0', core.binding.agent, '\0', core.binding.deployment);
+          return new Response(JSON.stringify({ generation, proof }));
+        }
+        return original(input, init);
+      };
+      const result = await f.run(reply(core, 'noncanonical-generation', 'yes', null));
+      assert.equal(result?.handled, true);
+      assert.equal(posts, 0);
+      assert.equal(f.downstream(), 0);
+    } finally { globalThis.fetch = original; f.close(); await core.close(); }
+  });
+}
+
+test('HTTP empty chunks exhaust the finite read budget and release the reader before POST', { timeout: 30000 }, async () => {
+  const core = await permissionHttpFixture();
+  const f = fixture(core, undefined, core.transport);
+  const original = globalThis.fetch;
+  let chunks = 0, cancelled = 0, posts = 0;
+  try {
+    globalThis.fetch = async (_input, init) => {
+      if (init?.method === 'POST') posts++;
+      return new Response(new ReadableStream({
+        pull(controller) { chunks++; controller.enqueue(new Uint8Array()); },
+        cancel() { cancelled++; },
+      }));
+    };
+    const result = await f.run(reply(core, 'empty-chunks', 'yes', null));
+    assert.equal(result?.handled, true);
+    assert.ok(chunks >= 32769 && chunks <= 32770, `Unexpected chunk count ${chunks}`);
+    assert.equal(cancelled, 1);
+    assert.equal(posts, 0);
+    assert.equal(f.downstream(), 0);
+  } finally { globalThis.fetch = original; f.close(); await core.close(); }
+});
+
+test('HTTP transport deadline aborts a pending challenge before owner-hook deadline', { timeout: 10000 }, async () => {
+  const core = await permissionHttpFixture();
+  const f = fixture(core, undefined, core.transport);
+  const original = globalThis.fetch;
+  let requests = 0, captured;
+  try {
+    globalThis.fetch = async (_input, init) => {
+      requests++;
+      captured = init.signal;
+      return new Promise((_resolve, reject) => {
+        captured.throwIfAborted();
+        captured.addEventListener('abort', () => reject(captured.reason), { once: true });
+      });
+    };
+    const result = await f.run(reply(core, 'transport-deadline', 'yes', null));
+    assert.equal(result?.handled, true);
+    assert.equal(captured?.aborted, true);
+    assert.equal(captured.reason.name, 'TimeoutError');
+    assert.equal(requests, 1);
+    assert.equal(f.downstream(), 0);
+  } finally { globalThis.fetch = original; f.close(); await core.close(); }
 });
