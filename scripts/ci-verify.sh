@@ -13,7 +13,8 @@ import sys
 lines = Path(sys.argv[1]).read_text(errors='replace').splitlines()
 selected = [line for line in lines if re.match(
     r'^(FAIL:|ERROR:|AssertionError:|TypeError:|ValueError:|PermissionError:|FileNotFoundError:|'
-    r'subprocess.TimeoutExpired:|error(?:\[|:)|Diff in |FAILED|test .* \.\.\. (?:FAIL|ERROR))', line)]
+    r'subprocess.TimeoutExpired:|error(?:\[|:)|Diff in |FAILED|test .* \.\.\. (?:FAIL|ERROR)|'
+    r'✖ |not ok [0-9]+ - |[ℹ#] (?:tests|pass|fail|cancelled) [0-9]+$)', line)]
 for line in (selected[-20:] or ['Verification failed; inspect private job log.']):
     # Test fixture markers are not useful diagnostics and must not become annotations.
     line = re.sub(r'SYNTHETIC_[A-Za-z0-9_]+', '[fixture]', line)[:1200]
