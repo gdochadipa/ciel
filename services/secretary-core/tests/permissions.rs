@@ -160,12 +160,12 @@ async fn proposal_expiry_and_grant_expiry_are_distinct_exact_boundaries() {
     let proposal = fixture.propose("one", false, false).await;
     assert_eq!(
         proposal["expires_at"].as_i64().unwrap(),
-        timestamp("2024-09-01T10:00:00Z")
+        timestamp("2024-08-31T10:15:00Z")
     );
     fixture.delivered(&proposal, "summary", "sent").await;
     fixture
         .clock
-        .store(timestamp("2024-09-01T10:00:00Z"), Ordering::SeqCst);
+        .store(timestamp("2024-08-31T10:15:00Z"), Ordering::SeqCst);
     let expired = execute(
         &fixture.bus,
         Fixture::reply("expired", Some("summary"), "setuju"),
@@ -176,11 +176,17 @@ async fn proposal_expiry_and_grant_expiry_are_distinct_exact_boundaries() {
     assert_eq!(fixture.status().await["status"], "not_granted");
     let proposal = fixture.propose("two", false, false).await;
     fixture.delivered(&proposal, "summary-two", "sent").await;
-    execute(
-        &fixture.bus,
-        Fixture::reply("accepted", Some("summary-two"), "setuju"),
-    )
-    .await;
+    fixture
+        .clock
+        .store(timestamp("2024-08-31T10:29:59Z"), Ordering::SeqCst);
+    assert_eq!(fixture.propose("two", false, false).await, proposal);
+    let approval = Fixture::reply("accepted", Some("summary-two"), "approve");
+    let receipt = execute(&fixture.bus, approval.clone()).await;
+    assert_eq!(receipt["outcome"], "accepted");
+    fixture
+        .clock
+        .store(timestamp("2024-08-31T10:30:00Z"), Ordering::SeqCst);
+    assert_eq!(execute(&fixture.bus, approval).await, receipt);
     let granted = fixture.status().await;
     let expiry = granted["grant"]["expires_at"].as_i64().unwrap();
     fixture.clock.store(expiry - 1, Ordering::SeqCst);
