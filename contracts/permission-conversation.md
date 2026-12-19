@@ -113,7 +113,9 @@ replay, expiry, epoch/head checks and old-profile denial remain in force.
    proposal digests against the expected configured binding and intent.
 4. Render the complete Indonesian or English summary: one physical file, Google
    identity, tabs/actions, three calendar months, exact reply deadline and readiness
-   distinction. Reject summaries above 4096 UTF-8 bytes rather than truncating scope.
+   distinction. New proposals have a 15-minute response window. Render the deadline
+   stored by Core, including for proposals created under the prior window. Reject
+   summaries above 4096 UTF-8 bytes rather than truncating scope.
    Retain exact Core range bytes, including leading zeros, rather than changing
    the scope digest. A range alone exceeding that byte budget is a display-limit
    refusal (`PERMISSION_SUMMARY_TOO_LARGE`); it does not invalidate stored consent.
@@ -129,6 +131,8 @@ replay, expiry, epoch/head checks and old-profile denial remain in force.
 Only the original inbound content's exact supported labels are eligible:
 Indonesian setuju/tidak; English allow/deny, approve/reject and yes/no. Case and
 surrounding Unicode White_Space normalize for recognition, matching Rust str::trim.
+The English prompt instructs the owner to reply to the summary with `approve`
+or `deny`. OpenClaw handles its reserved `/approve` command separately.
 BOM is not whitespace for this contract. Original request bytes still
 bind durable Core replay. Quotation, negation, extra text and source/model text
 are not decisions.

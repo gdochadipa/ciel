@@ -63,27 +63,35 @@ function turn(body = 'allow', messageId = 'owner-reply', replyTo = 'platform-sum
 async function seed(core) {
   const proposed = await core.controller.propose({ request_id: 'proposal', resource_id: core.resource.resource_id,
     route: selectedRoute, scope: { tabs: { kind: 'all' }, actions: ['read'] }, renew: false, replace_pending: false });
+  assert.equal(proposed.expires_at - proposed.created_at, 15 * 60);
   await core.controller.prepareDelivery(proposed.proposal_id);
   await core.controller.recordDelivery({ delivery_id: 'observed', proposal_id: proposed.proposal_id, route: selectedRoute,
     scope_digest: proposed.scope_digest, proposal_digest: proposed.proposal_digest, state: 'sent', message_id: 'platform-summary' });
 }
 
-test('SDK12 reply_dispatch uses fresh public owner policy and real Core consent', { timeout: 30000 }, async () => {
+test('SDK12 accepts one quoted approve for a 15-minute proposal without a typed ID', { timeout: 30000 }, async () => {
   const core = await permissionHttpFixture({ owner });
   try {
     await seed(core);
     const f = registry(core);
     await registerNativePermissionConversation(f.api, f.options);
     assert.deepEqual(f.registry.diagnostics, []);
-    const input = turn();
+    const unrelated = turn('approve', 'wrong-quote', 'unrelated-prompt');
+    await f.runner.runReplyDispatch(unrelated.event, unrelated.context);
+    assert.equal((await core.controller.inspect(core.resource.resource_id)).status, 'not_granted');
+    const input = turn('approve');
     const result = await f.runner.runReplyDispatch(input.event, input.context);
     assert.equal(result?.handled, true);
     assert.equal(result.queuedFinal, true);
     assert.equal(input.state.adopted, 1);
     assert.equal(input.delivered.length, 1);
     assert.match(input.delivered[0].text, /Permission active/);
-    assert.equal((await core.controller.inspect(core.resource.resource_id)).status, 'active');
+    const accepted = await core.controller.inspect(core.resource.resource_id);
+    assert.equal(accepted.status, 'active');
     assert.equal(input.state.processed, 1);
+    const replay = turn('approve');
+    await f.runner.runReplyDispatch(replay.event, replay.context);
+    assert.deepEqual((await core.controller.inspect(core.resource.resource_id)).grant, accepted.grant);
   } finally { await core.close(); }
 });
 
