@@ -39,6 +39,8 @@ jobs:
           bun install --frozen-lockfile
           echo "$PWD/node_modules/.bin" >> "$GITHUB_PATH"
           npm install --global --ignore-scripts postman-cli@1.75.0
+      - name: Install locked SDK12 host-conformance dependencies
+        run: npm ci --prefix tests/openclaw-sdk12 --ignore-scripts --no-audit --no-fund
       - name: Verify source and simulated provider integration
         run: |
           bash scripts/ci-verify.sh
