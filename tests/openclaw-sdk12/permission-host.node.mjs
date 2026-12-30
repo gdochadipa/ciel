@@ -540,6 +540,58 @@ test('SDK12 stock entry deny and unrelated ingress never activate permission', {
   } finally { await x.close(); }
 });
 
+const workerStallCase = 'SDK12 stock entry never resends after the first worker open exceeds the proposal deadline';
+test(workerStallCase, { timeout: 30000 }, async () => {
+  const preload = fileURLToPath(new URL('./stall-first-worker.mjs', import.meta.url));
+  if (!process.execArgv.includes(preload)) {
+    // A fresh process keeps this fault out of other cases and starts with a cold SDK.
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    const child = spawnSync(process.execPath, [
+      '--import', fileURLToPath(new URL('./resolve.mjs', import.meta.url)), '--import', preload,
+      '--test', '--test-name-pattern=^' + workerStallCase + '$', fileURLToPath(import.meta.url),
+    ], { env, encoding: 'utf8', timeout: 25000, maxBuffer: 2 * 1024 * 1024 });
+    assert.equal(child.status, 0, child.stdout + child.stderr);
+    assert.ok(child.stdout.includes(workerStallCase));
+    assert.match(child.stdout, /pass 1(?:\n|\r)/);
+    return;
+  }
+
+  const gate = globalThis.__cielWorkerGate;
+  const x = await stockEntry();
+  const propose = async () => (await x.execute('ciel_permissions_propose', x.intent)).details.status;
+  try {
+    await x.service.start(x.serviceContext);
+    assert.equal(gate.opens, 0);
+    assert.equal(await propose(), 'unconfirmed');
+    assert.equal(gate.opens, 1);
+    assert.equal(gate.opened, false);
+    assert.equal(gate.finished, false);
+    assert.equal(x.controls.sent.length, 0);
+    assert.equal(gate.signal.aborted, true);
+    assert.equal(gate.signal.reason.message, 'PERMISSION_OUTCOME_UNKNOWN');
+    const original = await x.core.controller.inspectProposal(x.intent.requestId);
+    assert.deepEqual(original.deliveries.map(item => [item.state, item.message_id]), [['unknown', null]]);
+    assert.equal(await propose(), 'retained');
+
+    gate.release.resolve();
+    await gate.settled.promise;
+    assert.equal(gate.opened, true);
+    assert.equal(await propose(), 'retained');
+    await x.service.stop(x.serviceContext);
+    await x.core.restart();
+    await x.service.start(x.serviceContext);
+    assert.equal(await propose(), 'retained');
+    assert.equal(gate.calls, 1);
+    assert.equal(x.controls.sent.length, 0);
+    assert.deepEqual(await x.core.controller.inspectProposal(x.intent.requestId), original);
+    assert.equal((await x.core.controller.inspect(x.intent.resourceId)).status, 'not_granted');
+  } finally {
+    gate.release.resolve();
+    await x.close();
+  }
+});
+
 test('SDK12 stock entry keeps a timed-out first send unknown after a late channel acknowledgement', { timeout: 30000 }, async () => {
   const x = await stockEntry();
   const release = Promise.withResolvers();

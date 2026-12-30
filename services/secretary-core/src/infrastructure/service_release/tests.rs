@@ -18,10 +18,27 @@ fn tar_entry(name: &str, body: &[u8], mode: u8) -> Vec<u8> {
 }
 
 fn archive(manifest: &[u8], extra: Option<Vec<u8>>) -> Vec<u8> {
+    let package = package_metadata();
+    archive_with_package(manifest, extra, &serde_json::to_vec(&package).unwrap())
+}
+
+fn package_metadata() -> Value {
+    let mut package: Value = serde_json::from_slice(include_bytes!(
+        "../../../../../plugins/secretary-tools/package.json"
+    ))
+    .unwrap();
+    // The SDK's archive omits build-only metadata.
+    for key in ["private", "files", "engines", "devDependencies", "scripts"] {
+        package.as_object_mut().unwrap().remove(key);
+    }
+    package
+}
+
+fn archive_with_package(manifest: &[u8], extra: Option<Vec<u8>>, package: &[u8]) -> Vec<u8> {
     let mut gzip = GzEncoder::new(Vec::new(), Compression::default());
     gzip.write_all(&tar_entry("package/", &[], b'5')).unwrap();
     for (name, body) in [
-        ("package/package.json", br#"{"name":"@personal-secretary/openclaw-tools","version":"0.1.0","type":"module","license":"MIT","peerDependencies":{"openclaw":"2026.10.7"},"openclaw":{"extensions":["./dist/index.js"]}}"#.as_slice()),
+        ("package/package.json", package),
         ("package/openclaw.plugin.json", manifest),
         ("package/dist/index.js", b"export default {};"),
     ] {
@@ -95,6 +112,19 @@ fn tool_versions_are_bound_to_target_and_actual_sdk_range() {
     ]);
     assert!(build_tools(&versions, "aarch64"));
     assert!(!build_tools(&versions, "x86_64"));
+    let mut other_sdk = versions.clone();
+    other_sdk.insert("openclaw".into(), "OpenClaw 2026.12.3".into());
+    assert!(!build_tools(&other_sdk, "aarch64"));
     versions.insert("node".into(), "v25.1.0".into());
     assert!(!build_tools(&versions, "aarch64"));
+}
+
+#[test]
+fn stale_or_broader_peer_ranges_fail_package_admission() {
+    for range in ["2026.10.7", "2026.12.3", "*", ">=2026.10.7"] {
+        let mut metadata = package_metadata();
+        metadata["peerDependencies"]["openclaw"] = json!(range);
+        let archive = archive_with_package(MANIFEST, None, &serde_json::to_vec(&metadata).unwrap());
+        assert_eq!(package_hashes(&archive), Err("release_plugin_contract"));
+    }
 }
