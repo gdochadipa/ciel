@@ -20,6 +20,7 @@
     }
   },
   "files": [
-    "../../plugins/secretary-tools/src/permission-conversation/index.ts"
+    "../../plugins/secretary-tools/src/permission-conversation/index.ts",
+    "../../plugins/secretary-tools/src/index.ts"
   ]
 }

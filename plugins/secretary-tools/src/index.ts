@@ -10,6 +10,8 @@ import {taskToolNames,taskToolSchemas,taskToolDescriptions,isTaskTool,isTaskAppr
 import {registerNativeTaskLifecycle} from './task-lifecycle.js';
 import {taskToolClient,TaskToolApprovals,executeTaskTool} from './task-tools.js';
 import {setupToolNames,setupToolSchemas,setupToolDescriptions,isSetupTool,setupToolClient,SetupApprovals,executeSetupTool,setupToolResult} from './setup-tools.js';
+import {registerPermissionEntry} from './permission-conversation/entry.js';
+import {permissionToolNames,permissionToolDescriptions,permissionToolSchemas,permissionProfileSchema,isPermissionTool} from './permission-conversation/tool-specs.js';
 // Tasks use native host composition; the legacy bridge cannot grant scope.
 const businessToolNames=[...secretaryToolNames,...taskToolNames];
 const allToolNames=[...businessToolNames,...setupToolNames];
@@ -146,17 +148,19 @@ const entry=defineToolPlugin({
   setupManagementEnabled:Type.Optional(Type.Boolean({default:false})),
   setupAgentId:Type.Optional(Type.String({minLength:1,maxLength:256})),
   setupChannel:Type.Optional(Type.String({minLength:1,maxLength:64,pattern:'^[a-z][a-z0-9_-]{0,63}$',default:'whatsapp'})),
+  permissionConversation:Type.Optional(Type.Unsafe(permissionProfileSchema)),
   setupKeyFile:Type.Optional(Type.String({minLength:1,maxLength:4096})),
  },{additionalProperties:false}),
- tools:tool=>allToolNames.map(name=>tool({
-  name,label:name,description:documentDescriptions[name]??reminderDescriptions[name]??'Owner-only secretary operation; input cannot set actor, credentials, host or outbound recipient.',
-  parameters:Type.Unsafe(schemas[name]),
+ tools:tool=>[...allToolNames,...permissionToolNames].map(name=>tool({
+  name,label:name,description:isPermissionTool(name)?permissionToolDescriptions[name]:documentDescriptions[name]??reminderDescriptions[name]??'Owner-only secretary operation; input cannot set actor, credentials, host or outbound recipient.',
+  parameters:Type.Unsafe(isPermissionTool(name)?permissionToolSchemas[name]:schemas[name]),
   factory:({api,toolContext}):AnyAgentTool=>createTool(api,toolContext,name),
  })),
 });
 // The authoring helper registers v1 callbacks. Preserve its static metadata, but
 // explicitly opt runtime factories into the SDK's host-bound v2 authority.
 entry.register=(api)=>{
+ if(api.pluginConfig?.permissionConversation!==undefined){registerPermissionEntry(api);return;}
  if(api.pluginConfig?.setupOnly===true)registerNativeSessionLifecycle(api);else registerNativeTaskLifecycle(api);
  const runtimeNames=api.pluginConfig?.setupOnly===true?setupToolNames:api.pluginConfig?.setupManagementEnabled===true?allToolNames:businessToolNames;
  for(const name of runtimeNames)api.registerTool({contextVersion:2,create:context=>isSetupTool(name)&&context.agentId!==api.pluginConfig?.setupAgentId?null:createTool(api,context,name)},{name});

@@ -4,6 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { secretaryToolNames } from '../src/bridge';
 
+import {permissionToolNames} from '../src/permission-conversation/tool-specs';
 import {taskToolNames} from '../src/task-tool-specs';
 import {setupToolNames} from '../src/setup-tools';
 const fail = (code: string): never => { throw new Error(code); };
@@ -20,7 +21,7 @@ try {
  const root=args[1]?resolve(args[1]):resolve(dirname(fileURLToPath(import.meta.url)),'..');
  const manifest=await metadata(root,'openclaw.plugin.json');
  const pkg=await metadata(root,'package.json');
- if(!sameStrings(manifest?.contracts?.tools,[...secretaryToolNames,...taskToolNames,...setupToolNames])) fail('TOOL_CONTRACT_MISMATCH');
+ if(!sameStrings(manifest?.contracts?.tools,[...secretaryToolNames,...taskToolNames,...setupToolNames,...permissionToolNames])) fail('TOOL_CONTRACT_MISMATCH');
  if(manifest.id!=='secretary-tools' || manifest.version!==pkg.version || pkg.type!=='module') fail('PACKAGE_IDENTITY_MISMATCH');
  if(manifest.activation?.onStartup!==true) fail('EXPLICIT_STARTUP_ACTIVATION_REQUIRED');
  const schema=manifest.configSchema;

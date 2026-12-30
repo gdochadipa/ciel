@@ -3,12 +3,12 @@ import { randomUUID } from 'node:crypto';
 import { SdkPermissionHost, type SdkPermissionHostOptions } from './sdk-host.js';
 import { preparePermissionTransport, type PermissionTransportOptions } from './client.js';
 import { canonicalDigest } from './digest.js';
-import { admitPermissionContext, withPermissionDeadline, type AdmittedPermissionContext } from './authority.js';
+import { admitPermissionAction, admitPermissionContext, withPermissionDeadline, type AdmittedPermissionAction, type AdmittedPermissionContext } from './authority.js';
 import {
   binding, decisionText, delivery, identifier, inspection, intent, invalidResponse, proposal,
   proposalInspection, parseOwnerDecision, receipt, record, sameDeliveryProposal, sameRoute, text, PermissionControllerError,
   type ObservedPermissionSend, type OwnerReply, type PermissionBinding, type PermissionController,
-  type PermissionConversationHost, type PermissionNativeContext, type PermissionProposal,
+  type PermissionConversationHost, type PermissionActionContext, type PermissionNativeContext, type PermissionProposal,
   type PermissionReceipt, type PermissionInspection, type PermissionResource, type PermissionScope, type ProposalRequest, type PermissionLanguage,
 } from './protocol.js';
 import { notice, renderInspection, renderMenu, renderProposal, renderReceipt } from './render.js';
@@ -20,6 +20,7 @@ export type NativePermissionOptions = NativePermissionBase & { host: PermissionC
 type SdkNativePermissionOptions = NativePermissionBase & { host?: never; sdk12: SdkPermissionHostOptions };
 export type NativePermissionReply = { handled: false } | { handled: true; text: string };
 export type NativePermissionProposal = { status: 'reused'; resourceId: string; text: string } | { status: 'sent' | 'retained' | 'unconfirmed'; proposalId: string; text: string };
+type AdmittedAction = AdmittedPermissionAction & { controller: PermissionController };
 type AdmittedConversation = AdmittedPermissionContext & { controller: PermissionController };
 type InflightDecision = { digest: string; result: Promise<NativePermissionReply> };
 const MAX_INFLIGHT_DECISIONS = 64;
@@ -53,7 +54,7 @@ function observed(input: unknown): ObservedPermissionSend {
   return invalidResponse();
 }
 
-/** Trusted composition only; the ordinary plugin entry does not activate this adapter. */
+/** Native composition owns authority and credentials; model arguments carry intent only. */
 export class NativePermissionConversation {
   private readonly expected: PermissionBinding;
   private readonly hostId: string;
@@ -79,12 +80,17 @@ export class NativePermissionConversation {
     return { ...admitted, controller: this.controllerFor(admitted.check, admitted.assertCurrent) };
   }
 
+  private async admitAction(native: PermissionActionContext, signal: AbortSignal): Promise<AdmittedAction> {
+    const admitted = await admitPermissionAction(native, this.expected, this.hostId, signal);
+    return { ...admitted, controller: this.controllerFor(admitted.check, admitted.assertCurrent) };
+  }
+
   /** Persist a send claim before host IO; retries inspect it instead of resending. */
-  async propose(native: PermissionNativeContext, input: unknown): Promise<NativePermissionProposal> {
+  async propose(native: PermissionActionContext, input: unknown): Promise<NativePermissionProposal> {
     let prepared: { request: ProposalRequest; language: PermissionLanguage } | undefined;
     try {
       return await withPermissionDeadline(async signal => {
-        const admitted = await this.admit(native, signal);
+        const admitted = await this.admitAction(native, signal);
         const selected = intent(input);
         const request: ProposalRequest = {
           request_id: selected.requestId, resource_id: selected.resourceId, route: admitted.context.route,
@@ -100,7 +106,7 @@ export class NativePermissionConversation {
     }
   }
 
-  private async proposeAdmitted(admitted: AdmittedConversation, request: ProposalRequest): Promise<NativePermissionProposal> {
+  private async proposeAdmitted(admitted: AdmittedAction, request: ProposalRequest): Promise<NativePermissionProposal> {
     await admitted.check();
     admitted.assertCurrent();
     const existing = inspection(await admitted.controller.inspect(request.resource_id, admitted.signal));
@@ -135,7 +141,7 @@ export class NativePermissionConversation {
     };
   }
 
-  private async saveObservedSend(admitted: AdmittedConversation, proposed: PermissionProposal, sent: ObservedPermissionSend): Promise<void> {
+  private async saveObservedSend(admitted: AdmittedAction, proposed: PermissionProposal, sent: ObservedPermissionSend): Promise<void> {
     await admitted.check();
     admitted.assertCurrent();
     const record = {
@@ -220,9 +226,9 @@ export class NativePermissionConversation {
   }
 
   /** Read a bounded selection; this menu never grants, revokes or renews permission. */
-  async menu(native: PermissionNativeContext, resourceIds: unknown): Promise<string> {
+  async menu(native: PermissionActionContext, resourceIds: unknown): Promise<string> {
     return withPermissionDeadline(async signal => {
-      const admitted = await this.admit(native, signal);
+      const admitted = await this.admitAction(native, signal);
       if (!Array.isArray(resourceIds) || resourceIds.length > MAX_MENU_RESOURCES) invalidResponse();
       const ids = resourceIds.map(identifier);
       if (new Set(ids).size !== ids.length) invalidResponse();

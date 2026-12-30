@@ -1,8 +1,7 @@
 # Native permission conversation adapter
 
 This increment implements a trusted-composition conversation module, localized
-renderers and durable delivery preparation. It does not activate natural-language
-approval in the ordinary plugin entry. The consent-only network controller is
+renderers and durable delivery preparation. The ordinary entry requires explicit opt-in for the consent-only profile. The consent-only network controller is
 specified in [permission-controller.md](permission-controller.md). Source
 writes, jobs, host admission v2 and live qualification remain separate work.
 
@@ -29,9 +28,8 @@ no decision hook and makes no Core request or channel send; retry requires a fre
 plugin instance. The instance is reserved while startup is pending, so duplicate
 registration cannot race it. Legacy injected registration remains synchronous.
 Duplicate/mixed registration is rejected. No model argument, source text or JSON
-plugin configuration supplies native credentials or authority. The stock plugin
-entry still does not call this registration. Production opt-in/bootstrap, model
-proposal/status wiring and live qualification remain separate work.
+plugin configuration supplies native credentials or authority. The stock entry uses its own opt-in service lifecycle for proposal and status
+tools, described below. Production activation and live qualification remain pending.
 
 ### Native custody and owner policy
 
@@ -176,6 +174,27 @@ so the legacy built entry remains loadable in pinned Bun 1.2.21. Both source and
 full verification include that built-entry load check. Native custody, routes and channel delivery are synthetic fixtures.
 The HTTP fixture's configurable owner is test-only, guarded and never a runtime
 bypass. These results do not qualify live native owner/private ingress, platform
-receipt identity, Linux protection, live Google access or the ordinary entry on
-SDK12. The package peer range admits both versions; it does not claim every
+receipt identity, Linux protection or live Google access. Stock entry registration
+and lifecycle are exercised separately by the opt-in fixture cases on SDK12. The package peer range admits both versions; it does not claim every
 legacy workflow has been qualified on SDK12.
+
+
+## Opt-in stock entry
+
+The manifest and static metadata declare two additional tools while ordinary runtime
+registration is unchanged when `permissionConversation` is absent. When explicitly
+present, the exact SDK12 profile exposes only `ciel_permissions_propose` and
+`ciel_permissions_status` to the selected agent. Mixed/invalid profiles fail closed.
+The synchronous registration performs no key read; the native service loads a
+private native-role key outside all SDK-resolved agent workspaces, initializes the
+sender, and owns an abortable conversation lifetime. Stop/restart invalidates retained
+action contexts. Configuration snapshots are rechecked at host authority boundaries.
+
+Action contexts require live v2 invocation, current owner-private audience and an
+external-user private route with explicit host provenance. Missing provenance denies access. They do not invent an inbound message identity; only
+reply capture supplies a decision's original sender/text/message/reply-to. Tools
+accept typed intent/resource IDs only and always report `execution_ready:false`.
+No source/task/memory tools or legacy lifecycle hooks are registered in this profile.
+The existing durable delivery claim, exact 15-minute Core expiry and immutable
+receipt/replay semantics remain unchanged. VPS fixture and live qualifications are
+separate from built-entry local integration.

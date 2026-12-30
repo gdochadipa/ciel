@@ -14,7 +14,7 @@ must be either all true or all false/omitted; partial qualification is rejected
 before setup IO, including on current-config rechecks. Scheduler and summary
 memory remain disabled for managed setup. Workspace business reads use the same
 durable read-budget protocol; legacy commits cannot substitute for scoped native
-tasks. Authoring metadata declares all 36. Defaults are off. Plugin composition
+tasks. Authoring metadata declares all 38, including two separate opt-in permission tools. Defaults are off. Plugin composition
 does not itself admit the host, qualify transport or activate source writes.
 
 ## Owner workflow
@@ -224,7 +224,7 @@ The legacy profile and unmanaged read-only profile retain their existing gates.
 
 ## Operator boundaries and compatibility
 
-The standalone installer `setup` command requires a newly verified 36-tool
+The standalone installer `setup` command requires a newly verified 38-tool
 release, an existing non-root OpenClaw user and an
 unambiguous direct owner channel binding. Preparation leaves the plugin denied
 and disabled. A missing dedicated Core account/private directories are prepared;

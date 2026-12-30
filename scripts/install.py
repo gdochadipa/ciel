@@ -89,10 +89,13 @@ def plugin_contract(archive):
     task_tools = {'tasks_propose', 'tasks_resume', 'tasks_inspect', 'tasks_capture',
                   'tasks_execute', 'tasks_discard', 'tasks_end'}
     setup_tools = {'ciel_setup_status', 'ciel_setup_preview', 'ciel_setup_apply'}
-    setup = len(tools) == 36 and setup_tools <= set(tools) and task_tools <= set(tools)
+    permission_tools = {'ciel_permissions_propose', 'ciel_permissions_status'}
+    profile = properties.get('permissionConversation', {})
+    permission = len(tools) == 38 and permission_tools <= set(tools)
+    setup = (len(tools) == 36 or permission) and setup_tools <= set(tools) and task_tools <= set(tools)
     scoped = len(tools) == 33 and task_tools <= set(tools) and not setup_tools.intersection(tools)
     # Preserve verification of already published 26-tool bundles. New bundles
-    # declare seven additional gated tools; neither profile activates task writes.
+    # declare gated task/setup/permission tools; metadata alone activates none.
     supported = (len(tools) == 26 and not (task_tools | setup_tools).intersection(tools)) or scoped or setup
     if (manifest.get('id') != 'secretary-tools' or not supported or len(set(tools)) != len(tools)
             or not {'sheets_preview_create_tab', 'sheets_create_tab', 'docs_search'} <= set(tools)
@@ -100,7 +103,10 @@ def plugin_contract(archive):
             or properties.get('schedulerQualified', {}).get('default') is not False
             or ((scoped or setup) and any(properties.get(key, {}).get('default') is not False
                                for key in ('taskToolsEnabled', 'taskTransportQualified')))
-            or (setup and properties.get('setupOnly', {}).get('default') is not False)):
+            or (setup and properties.get('setupOnly', {}).get('default') is not False)
+            or (not permission and permission_tools.intersection(tools))
+            or not isinstance(profile, dict) or 'default' in profile
+            or (permission and profile.get('properties', {}).get('enabled') != {'const': True})):
         raise InstallerError('plugin contract or inactive defaults differ')
     return tools
 
@@ -520,7 +526,7 @@ def bootstrap_setup_locked(release, revision, username, agent_id, activate, open
     verify_release(release, revision)
     if (platform.system() != 'Linux' or os.geteuid() != 0 or release != Path('/opt/secretary')
             or not set(SETUP_TOOLS) <= set(plugin_contract(release / 'plugins/secretary-tools.tgz'))):
-        raise InstallerError('setup requires root on Linux and the installed reviewed 36-tool release')
+        raise InstallerError('setup requires root on Linux and the installed reviewed release with setup tools')
     inactive_service(Path('/'), True)
     account = pwd.getpwnam(username)
     if account.pw_uid == 0:

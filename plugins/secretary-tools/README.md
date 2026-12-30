@@ -33,7 +33,7 @@ increases the budget or closes/creates a task. Recreating a tool or changing a
 tool-call ID cannot reset counters. The separate operator bearer is never read by
 this bridge profile. Native summaries, model completions, reminders and mutations
 are disabled; `summaryMemoryEnabled:true` is rejected. Tool metadata declares
-36 tools (including seven gated task tools and three separate setup tools), so a host must separately qualify its effective exposure/routing. This
+38 tools (including seven gated task tools, three setup tools and two opt-in permission tools), so a host must separately qualify its effective exposure/routing. This
 option grants no startup admission or live host authority. See the
 [budget protocol](../../contracts/read-task-budget.md).
 
@@ -240,7 +240,7 @@ SDK's 512-character approval description; oversized prompts fail closed.
 
 This separate configuration capability does not enable business tools, Google
 writes, tasks, reminders, memory or qualification. Setup startup never constructs
-a provider client. Use a newly verified 36-tool release and the [operator bootstrap](https://github.com/gdochadipa/ciel/blob/main/SETUP.md#bounded-native-setup).
+a provider client. Use a newly verified 38-tool release and the [operator bootstrap](https://github.com/gdochadipa/ciel/blob/main/SETUP.md#bounded-native-setup).
 The production state/profile transition remains separate; preserve the setup
 journal and do not bypass source admission. See [protocol](../../contracts/registry-setup.md).
 
@@ -258,7 +258,7 @@ Read evidence never proves write access. Protected writes remain unavailable.
 The distribution exports a nonblocking permission-conversation adapter for trusted
 host composition. It supports Indonesian/English decision labels, complete bounded
 summaries, a current-consent inspection menu and durable delivery/reply recovery.
-The ordinary plugin entry does not enable it. Trusted registration may select
+The ordinary entry keeps it disabled unless `permissionConversation` is explicitly configured. Trusted registration may select
 `sdk12: {routes, language}` for the concrete SDK 2026.12.3 host adapter (await its
 registration promise before exposing the conversation), or supply
 an injected `host` for the legacy integration. SDK12 requires genuine native
@@ -266,8 +266,7 @@ an injected `host` for the legacy integration. SDK12 requires genuine native
 hosts refuse that mode. Its observed sender uses version-pinned internal producer
 guards on a public SDK API. Hook sender/session strings alone do not establish
 owner authority. Sender startup loads the runtime without sending and is bounded separately from
-the four-second proposal deadline. Bootstrap/model tool wiring and live qualification
-are pending. Trusted composition can supply the consent-only HTTP controller
+the four-second proposal deadline. Live qualification remains pending. Trusted composition can supply the consent-only HTTP controller
 using native-only `transport: {coreUrl?, key}`; each request rechecks the admitted
 invocation and authenticates Core responses. See the
 [controller contract](../../contracts/permission-controller.md). These exports do
@@ -299,3 +298,54 @@ This consent-only composition does not load Google credentials or provide source
 task or legacy setup endpoints. Local integration tests do not qualify its Linux
 protection or native host delivery; do not replace an active service with it as
 an automatic upgrade step.
+
+
+### Opt-in consent-only entry (SDK 2026.12.3)
+
+The optional `permissionConversation` profile registers only
+`ciel_permissions_propose` and `ciel_permissions_status` for its selected agent.
+Omitting the profile preserves the existing tool/lifecycle registration. An
+explicit malformed or disabled profile fails closed rather than falling back to
+business tools. It cannot be combined with setup, source-read/write, task,
+approval, scheduler or summary-memory capability flags.
+
+```json
+{
+  "owner": "<configured-owner>",
+  "coreUrl": "http://127.0.0.1:8787",
+  "permissionConversation": {
+    "enabled": true,
+    "agent": "<configured-agent>",
+    "deployment": "<configured-deployment>",
+    "hostId": "<configured-host>",
+    "keyFile": "/absolute/private/path/permission-native.key",
+    "routes": [{"channel": "whatsapp", "account": "default", "conversation": "<private-owner-route>"}],
+    "language": "en"
+  }
+}
+```
+
+The native service reads the key only during startup. The file must contain the
+matching Core native-role key as 64 lowercase hex characters (optional newline),
+be owned by the current OS user, have mode 0600, and have no symlink or hardlink.
+Parent directories must be trusted and non-writable by other users (root-owned
+sticky temporary directories are permitted). The key must be outside every agent
+workspace resolved by the pinned SDK, including the service workspace. Those
+workspaces must be resolvable at startup. Paths and keys never come from tool
+arguments; the operator-role key is never read by this plugin.
+
+Only a current external owner turn in the configured agent's owner-private audience
+and exact private route can propose or inspect consent. The host must explicitly
+supply `inputProvenance.kind = external_user`. SDK 2026.12.3 can omit this field.
+Such turns are denied even when the sender is the owner. Verify provenance on
+the intended channel before activation. The original owner reply
+is captured separately through the SDK hook; a tool argument cannot provide a
+decision, sender or inbound message ID. Configuration changes, shutdown and retained
+tools retire their authority. Startup initializes the sender without sending;
+a failed or stopped service cannot grant consent through model fallback.
+
+Proposal/status results always include `execution_ready:false`. This profile
+provides no Google/task execution, and local fixture checks do not qualify actual
+WhatsApp delivery, Linux admission or live Google access. Installing it does not
+adopt a journal or replace an existing service; those remain separately authorized
+operations.

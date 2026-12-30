@@ -2,17 +2,18 @@ import { createHash } from 'node:crypto';
 import type { OpenClawPluginApi } from 'openclaw/plugin-sdk/plugin-entry';
 import * as outbound from 'openclaw/plugin-sdk/channel-outbound';
 import { resolveAgentIdFromSessionKey } from 'openclaw/plugin-sdk/routing';
-import { admitPermissionContext } from './authority.js';
+import { admitPermissionAction } from './authority.js';
 import {
   binding, record, route, sameRoute, text, decisionText, MAX_PERMISSION_SUMMARY_BYTES,
   type PermissionBinding, type PermissionConversationHost, type PermissionLanguage,
-  type PermissionNativeContext, type PermissionRoute,
+  type PermissionActionContext, type PermissionNativeContext, type PermissionRoute,
 } from './protocol.js';
 import type { NativePermissionConversation, NativePermissionReply } from './index.js';
 
 export type SdkPermissionHostOptions = {
   routes: PermissionRoute[];
   language: PermissionLanguage;
+  assertCurrent?: () => void;
 };
 type NativeFrame = {
   sdk: Record<string, unknown>; input: Record<string, unknown>;
@@ -40,10 +41,12 @@ export class SdkPermissionHost implements PermissionConversationHost {
   private readonly language: PermissionLanguage;
   private readonly frames = new WeakMap<object, NativeFrame>();
   private inflight = 0;
+  private readonly assertConfigurationCurrent: () => void;
   private readonly sendBatch: (...args: unknown[]) => unknown;
 
   constructor(private readonly api: OpenClawPluginApi, private readonly hostId: string, options: SdkPermissionHostOptions, expected: PermissionBinding) {
     if (api.runtime.version !== '2026.12.3') throw new Error('PERMISSION_HOST_UNSUPPORTED');
+    this.assertConfigurationCurrent = options.assertCurrent ?? (() => {});
     this.sendBatch = functionField(outbound, 'sendDurableMessageBatch');
     this.expected = binding(expected);
     if (!Array.isArray(options.routes) || options.routes.length === 0 || options.routes.length > 8
@@ -81,6 +84,7 @@ export class SdkPermissionHost implements PermissionConversationHost {
   }
 
   private config(): unknown {
+    this.assertConfigurationCurrent();
     const cfg = this.api.runtime.config.current();
     const plugins = record(record(cfg).plugins);
     const entry = record(record(plugins.entries)['secretary-tools']);
@@ -184,9 +188,9 @@ export class SdkPermissionHost implements PermissionConversationHost {
     };
   }
 
-  async sendSummary(context: PermissionNativeContext, summary: string, signal: AbortSignal): Promise<unknown> {
+  async sendSummary(context: PermissionActionContext, summary: string, signal: AbortSignal): Promise<unknown> {
     if (Buffer.byteLength(summary) > MAX_PERMISSION_SUMMARY_BYTES || !this.routes.some(value => sameRoute(value, context.route))) unavailable();
-    const admitted = await admitPermissionContext(context, this.expected, this.hostId, signal);
+    const admitted = await admitPermissionAction(context, this.expected, this.hostId, signal);
     await admitted.check();
     admitted.assertCurrent();
     // These SDK12.3 producer guards are version-pinned; recovery belongs to Ciel, not SDK resend.
@@ -234,7 +238,7 @@ export class SdkPermissionHost implements PermissionConversationHost {
     }
   }
 
-  async dispatch(conversation: NativePermissionConversation, event: unknown, context: unknown): Promise<SdkDispatchResult | undefined> {
+  async dispatch(conversation: Pick<NativePermissionConversation, 'handle'>, event: unknown, context: unknown): Promise<SdkDispatchResult | undefined> {
     let frame: NativeFrame;
     try {
       if (!decisionText(record(record(event).ctx).RawBody)) return undefined;
