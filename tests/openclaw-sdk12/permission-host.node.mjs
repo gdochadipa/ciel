@@ -142,7 +142,16 @@ test('SDK12 native proposal uses observed SDK platform IDs before accepting a re
   const controls = { sent: [], lose: false };
   try {
     channel(f, controls);
+    const delayed = process.env.CIEL_SDK12_DELAY_COLD_START === '1';
+    if (delayed) {
+      // Only the delayed-runtime child isolates sender initialization from SQLite startup.
+      // The ordinary first-send case still runs cold. Never drain or send to prime the worker.
+      const { countPendingDeliveryQueueEntries } = await import('./node_modules/openclaw/dist/delivery-queue-sqlite--j-bhWE7.mjs');
+      assert.equal(await countPendingDeliveryQueueEntries(['ciel-fixture'], process.env.OPENCLAW_STATE_DIR), 0);
+    }
+    const started = performance.now();
     const flow = await registerNativePermissionConversation(f.api, f.options);
+    if (delayed) assert.ok(performance.now() - started >= 4400, 'sender initialization must await the injected 4500 ms delay');
     assert.equal(controls.sent.length, 0);
     const input = turn('Manage my money', 'objective', null);
     const status = await flow.propose(objectiveContext(core, f, input), { requestId: 'native-proposal', resourceId: core.resource.resource_id,
