@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeSet;
 
+pub mod jobs;
 mod policy;
 pub(crate) use policy::{validate_clock, MAX_DELIVERIES};
 
@@ -297,14 +298,27 @@ impl OwnerReply {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PermissionCommand {
-    Register { resource: ResourceDefinition },
+    /// In-process only. No role on the consent transport admits job commands.
+    #[serde(skip)]
+    Job(jobs::JobCommand),
+    Register {
+        resource: ResourceDefinition,
+    },
     Propose(ProposalRequest),
     Delivery(DeliveryReceipt),
     Decide(OwnerReply),
-    Inspect { resource_id: String },
-    InspectProposal { proposal_id: String },
-    PrepareDelivery { proposal_id: String },
-    Revoke { resource_id: String },
+    Inspect {
+        resource_id: String,
+    },
+    InspectProposal {
+        proposal_id: String,
+    },
+    PrepareDelivery {
+        proposal_id: String,
+    },
+    Revoke {
+        resource_id: String,
+    },
 }
 
 /// Persisted physical binding and revocation epoch, independent of display labels.

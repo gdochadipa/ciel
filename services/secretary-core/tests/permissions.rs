@@ -1335,3 +1335,6 @@ async fn stored_delivery_columns_and_body_must_agree_before_permission_processin
         assert_eq!(accepted["outcome"], "accepted");
     }
 }
+
+#[path = "permissions/job_isolation.rs"]
+mod job_isolation;

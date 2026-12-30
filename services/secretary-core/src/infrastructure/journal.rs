@@ -23,9 +23,11 @@ mod setup_source;
 pub mod source_checks;
 pub mod source_writes;
 pub mod write_tasks;
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum JournalOpenProfile {
     Existing,
     Permission,
+    Job,
 }
 
 struct JournalLock {
@@ -41,6 +43,7 @@ impl Drop for JournalLock {
 }
 #[derive(Clone)]
 pub struct Journal {
+    profile: JournalOpenProfile,
     pool: SqlitePool,
     directory: PathBuf,
     _lock: std::sync::Arc<JournalLock>,
@@ -215,7 +218,7 @@ impl Journal {
             .await
             .map_err(|_| storage())?;
         let permission_bound: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('permission_runtime_binding','agentic_schema_versions','permission_grants')",
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('permission_runtime_binding','agentic_schema_versions','permission_grants','agentic_jobs','agentic_job_checkpoints')",
         ).fetch_one(&pool).await.map_err(|_| storage())?;
         if permission_bound != 0 && matches!(profile, JournalOpenProfile::Existing) {
             return Err(CoreError(
@@ -243,6 +246,7 @@ impl Journal {
             evidence::initialize(&pool).await?;
         }
         let journal = Self {
+            profile,
             pool,
             directory: directory.to_owned(),
             _lock: lock,
