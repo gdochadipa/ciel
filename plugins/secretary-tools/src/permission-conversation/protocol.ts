@@ -74,17 +74,19 @@ export type PermissionMessageAuthority = {
   revalidateOwner(signal: AbortSignal): Promise<void>;
 };
 /** Native closures come from trusted host composition, never JSON or model arguments. */
-export type PermissionNativeContext = {
+export type PermissionActionContext = {
   binding: PermissionBinding; route: PermissionRoute;
-  message: { id: string; sender: string; text: string; replyTo: string | null };
   language: PermissionLanguage; signal: AbortSignal;
 } & ({ invocation: OpenClawPluginToolContext<2>; authority?: never }
   | { invocation?: never; authority: PermissionMessageAuthority });
+export type PermissionNativeContext = PermissionActionContext & {
+  message: { id: string; sender: string; text: string; replyTo: string | null };
+};
 export type ObservedPermissionSend = { state: 'sent'; messageId: string } | { state: 'unknown' | 'failed' };
 /** Capture declines unrelated contexts and retains native custody plus current owner checks. */
 export interface PermissionConversationHost {
   capture(event: unknown, context: unknown, signal: AbortSignal): Promise<PermissionNativeContext | undefined>;
-  sendSummary(context: PermissionNativeContext, text: string, signal: AbortSignal): Promise<unknown>;
+  sendSummary(context: PermissionActionContext, text: string, signal: AbortSignal): Promise<unknown>;
 }
 
 /** Only an authenticated controller's exact no-proposal error may permit fallthrough. */

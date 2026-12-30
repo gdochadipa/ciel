@@ -132,7 +132,7 @@ sudo python3 scripts/install.py install-files --revision "$SECRETARY_REVISION" \
 Real filesystem installation requires Linux/root; --root supports a private disposable
 root exercise. Existing config/state is preserved; conflicting releases, units and
 unsafe paths fail closed. The release contains Core, the three-file SDK plugin
-archive (36 declared tools in the current source), MIT license, preflight/backup
+archive (38 declared tools in the current source), MIT license, preflight/backup
 utilities, inactive templates, this README as
 INSTALLATION.md and a commit/hash receipt. The downloadable archive adds the
 standalone installer, setup guide and Ciel skill beside `release/`; its SHA256

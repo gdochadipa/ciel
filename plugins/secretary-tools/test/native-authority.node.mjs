@@ -45,10 +45,10 @@ function fixture(pluginSettings={}){
  const api=builder.createApi(record,{config,pluginConfig:{owner:'owner',approvalTransportQualified:true,...pluginSettings},registrationMode:'full'});
  entry.register(api);
  assert.equal(builder.registry.diagnostics.length,0,JSON.stringify(builder.registry.diagnostics));
- // Authoring declares both profiles; normal runtime must omit setup-only factories.
+ // Authoring declares every profile; normal runtime omits setup and consent-only factories.
  const setupNames=['ciel_setup_status','ciel_setup_preview','ciel_setup_apply'];
  assert(setupNames.every(name=>manifest.contracts.tools.includes(name)));
- const expected=manifest.contracts.tools.filter(name=>!setupNames.includes(name)).toSorted();
+ const expected=manifest.contracts.tools.filter(name=>!setupNames.includes(name)&&!name.startsWith('ciel_permissions_')).toSorted();
  assert.equal(expected.length,33);
  assert.equal(builder.registry.tools.length,expected.length);
  assert.deepEqual(builder.registry.tools.flatMap(tool=>tool.names).toSorted(),expected);

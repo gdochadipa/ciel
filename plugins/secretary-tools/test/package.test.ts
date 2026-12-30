@@ -1,12 +1,15 @@
 import {test,expect} from 'bun:test';
 import {taskToolNames} from '../src/task-tool-specs';
+import {permissionToolNames,permissionProfileSchema} from '../src/permission-conversation/tool-specs';
 import {setupToolNames} from '../src/setup-tools';
 import {coreTools} from '../src/bridge';
 
 test('manifest declares ownership of every secretary tool before runtime loading', async()=>{
  const manifest=await Bun.file(new URL('../openclaw.plugin.json',import.meta.url)).json();
- const expected=[...setupToolNames,...taskToolNames,...coreTools,...['create','list','get','reschedule','pause','resume','cancel','history'].map(action=>`reminders_${action}`)];
+ const expected=[...permissionToolNames,...setupToolNames,...taskToolNames,...coreTools,...['create','list','get','reschedule','pause','resume','cancel','history'].map(action=>`reminders_${action}`)];
  expect(manifest.contracts?.tools?.toSorted()).toEqual(expected.toSorted());
+ expect(permissionProfileSchema.properties.routes.items.properties.conversation.maxLength).toBe(256);
+ expect(manifest.configSchema.properties.permissionConversation).toEqual(permissionProfileSchema);
  expect(manifest.activation?.onStartup).toBe(true);
  expect(manifest.configSchema.properties.approvalTransportQualified.default).toBe(false);
  expect(manifest.configSchema.properties.schedulerQualified.default).toBe(false);

@@ -64,6 +64,88 @@
         "pattern": "^[a-z][a-z0-9_-]{0,63}$",
         "default": "whatsapp"
       },
+      "permissionConversation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "enabled",
+          "agent",
+          "deployment",
+          "hostId",
+          "keyFile",
+          "routes",
+          "language"
+        ],
+        "properties": {
+          "enabled": {
+            "const": true
+          },
+          "agent": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "deployment": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "hostId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "^[a-zA-Z0-9_-]+$"
+          },
+          "keyFile": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "language": {
+            "enum": [
+              "id",
+              "en"
+            ]
+          },
+          "routes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "uniqueItems": true,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "channel",
+                "account",
+                "conversation"
+              ],
+              "properties": {
+                "channel": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "pattern": "^[a-zA-Z0-9_-]+$"
+                },
+                "account": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "pattern": "^[a-zA-Z0-9_-]+$"
+                },
+                "conversation": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256,
+                  "description": "Private conversation identifier, at most 256 UTF-8 bytes."
+                }
+              }
+            }
+          }
+        }
+      },
       "setupKeyFile": {
         "type": "string",
         "minLength": 1,
@@ -116,7 +198,9 @@
       "tasks_end",
       "ciel_setup_status",
       "ciel_setup_preview",
-      "ciel_setup_apply"
+      "ciel_setup_apply",
+      "ciel_permissions_propose",
+      "ciel_permissions_status"
     ]
   }
 }

@@ -41,7 +41,7 @@ Ciel's operation ID. Respond before the prompt expires. OpenClaw 2026.12.3 may
 display `Plugin approval unavailable (no approval route)` after an unanswered
 request times out; inspect the native request status before changing routing.
 
-The current package declares 36 tools, including three bounded setup tools;
+The current package declares 38 tools, including three bounded setup tools;
 older 26/33-tool packages do not contain them. Installing the skill alone cannot
 activate runtime capabilities. For skill updates and visibility troubleshooting,
 see [step 7](#7-install-the-ciel-usage-skill).
@@ -364,7 +364,7 @@ Review the local-source and capability consent presented by OpenClaw. Do not use
 keeps an explicit disabled marker until separately enabled.
 
 Expected: the installed archive and manifest are present, `enabled: false`,
-`activated: false`, and a disabled status. Current source declares **36 tools**;
+`activated: false`, and a disabled status. Current source declares **38 tools**;
 declared/accepted contracts are not evidence that those tools are running.
 
 ## 4. Prepare the Core account and Google credential

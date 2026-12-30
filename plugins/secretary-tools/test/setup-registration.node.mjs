@@ -11,7 +11,7 @@ import {join} from 'node:path';
 
 test('setup profile exposes only three v2 factories for the selected agent',async()=>{
  const names=['ciel_setup_status','ciel_setup_preview','ciel_setup_apply'];
- assert.equal(getToolPluginMetadata(entry).tools.length,36);
+ assert.equal(getToolPluginMetadata(entry).tools.length,38);
  const hooks=acceptanceHooks(),tools=new Map(),handlers=new Map();
  const pluginConfig={owner:'owner',setupOnly:true,setupAgentId:'selected',setupKeyFile:'/not-read'};
  const api={pluginConfig,on(name,handler){hooks.on(name,handler);handlers.set(name,handler);},registerTool(factory,options){tools.set(options.name,factory);},get runtime(){throw Error('Registration accessed runtime');}};

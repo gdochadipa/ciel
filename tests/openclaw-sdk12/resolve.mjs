@@ -24,6 +24,11 @@ registerHooks({
       if (source.split('function createPluginRegistry(').length !== 2) throw new Error('SDK factory anchor drifted');
       return { ...result, source: source + '\nexport { createPluginRegistry as __cielTestRegistry };\n' };
     }
+    if (url === pathToFileURL(join(sdk, 'dist/openclaw-plugin-tools-DcNRT_0L.mjs')).href) {
+      const source = typeof result.source === 'string' ? result.source : Buffer.from(result.source).toString();
+      if (source.split('function resolveOpenClawPluginToolInputs(').length !== 2) throw new Error('SDK tool context anchor drifted');
+      return { ...result, source: source + '\nexport { resolveOpenClawPluginToolInputs as __cielToolInputs };\n' };
+    }
     if (process.env.CIEL_SDK12_DELAY_COLD_START === '1'
         && url === pathToFileURL(join(sdk, 'dist/channel-outbound-B9FQxl54.mjs')).href) {
       const source = typeof result.source === 'string' ? result.source : Buffer.from(result.source).toString();
