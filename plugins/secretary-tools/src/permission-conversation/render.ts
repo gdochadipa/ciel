@@ -92,7 +92,7 @@ export function renderProposal(proposal: PermissionProposal, language: Permissio
     language === 'id' ? 'Berlaku 3 bulan kalender sejak keputusan dicatat Core. Dapat dicabut kapan saja.' : 'Valid for 3 calendar months from the Core decision. Revoke at any time.',
     `${language === 'id' ? 'Batas menjawab' : 'Reply deadline'}: ${date(proposal.expires_at)}`,
     language === 'id' ? 'Izin ini tidak membuktikan runtime atau semua aksi sudah siap dijalankan.' : 'This consent does not establish runtime readiness or support for every action.',
-    language === 'id' ? 'Reply langsung ke pesan ini: setuju / tidak.' : 'Reply directly to this message: allow / deny (approve/reject or yes/no also work).',
+    language === 'id' ? 'Balas langsung pesan ini dengan setuju atau tidak. Bisa juga approve atau deny.' : 'Reply directly to this message with approve or deny.',
   ]);
 }
 export function renderInspection(value: PermissionInspection, language: PermissionLanguage): string {

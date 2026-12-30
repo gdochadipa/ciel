@@ -14,7 +14,8 @@ use std::collections::BTreeSet;
 mod policy;
 pub(crate) use policy::{validate_clock, MAX_DELIVERIES};
 
-pub const PROPOSAL_SECONDS: i64 = 86_400;
+/// Response window for new proposals. Retained proposals use their stored expiry.
+pub const PROPOSAL_SECONDS: i64 = 900;
 pub const GRANT_MONTHS: u32 = 3;
 
 /// Configured identity of one journal; never selected by a model request.

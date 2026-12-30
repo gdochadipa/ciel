@@ -92,11 +92,11 @@ test('native proposal completes without owner wait, then actual SDK consumes Eng
     assert.equal(proposal.status, 'sent');
     assert.equal(f.sent.length, 1);
     assert.match(f.sent[0].text, /All current and future tabs/);
-    assert.match(f.sent[0].text, /allow \/ deny/);
+    assert.match(f.sent[0].text, /Reply directly to this message with approve or deny\./);
     assert.doesNotMatch(f.sent[0].text, new RegExp(proposal.proposalId));
     assert.equal(core.calls.filter(call => call.action === 'decide').length, 0);
     assert.equal((await core.controller.inspect(core.resource.resource_id)).status, 'not_granted');
-    const result = await f.run(reply(core, 'decision', ' ALLOW '));
+    const result = await f.run(reply(core, 'decision', 'approve'));
     assert.equal(result.handled, true);
     assert.match(result.text, /Permission active/);
     assert.match(result.text, /Runtime: not ready/);
@@ -112,7 +112,7 @@ test('Indonesian prompts/menu reuse current permission without UUID instructions
   try {
     const native = nativeContext(core, undefined, 'id');
     assert.equal((await f.flow.propose(native.context, intent(core))).status, 'sent');
-    assert.match(f.sent[0].text, /setuju \/ tidak/);
+    assert.match(f.sent[0].text, /Balas langsung pesan ini dengan setuju atau tidak\. Bisa juga approve atau deny\./);
     const result = await f.run(reply(core, 'decision', 'setuju', 'summary-1', 'id'));
     assert.match(result.text, /Izin aktif/);
     const decisions = core.calls.filter(call => call.action === 'decide').length;
