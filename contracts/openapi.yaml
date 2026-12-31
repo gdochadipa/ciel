@@ -4559,7 +4559,15 @@
             "description": "Scope/reservation/lifecycle conflict"
           },
           "503": {
-            "description": "Runtime fenced or unavailable"
+            "description": "Runtime fenced or unavailable",
+            "headers": {
+              "x-ciel-runtime-fence-cause": {
+                "description": "Optional first guard denial on authenticated operator status only. The value is an allowlisted code or other. It grants no authority.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "parameters": [

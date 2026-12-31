@@ -103,11 +103,14 @@ export function registerPermissionEntry(api: OpenClawPluginApi): void {
       signal.throwIfAborted();
       context.assertInvocationCurrent();
       context.assertMemoryAudienceCurrent?.();
+      const currentRoute = context.deliveryContext;
       if (lifetime?.flow !== active.flow || context.senderIsOwner !== true || context.requesterSenderId !== selected.binding.owner
           || context.agentId !== selected.binding.agent || context.memoryAudience?.kind !== 'owner-private'
           || context.memoryAudience.agentId !== selected.binding.agent || typeof context.assertMemoryAudienceCurrent !== 'function'
           || record(Reflect.get(context, 'inputProvenance')).kind !== 'external_user' || Reflect.get(context, 'backgroundRun') !== undefined
-          || delivery?.threadId !== undefined || !selected.routes.some(value => sameRoute(value, candidate))) fail('PERMISSION_OWNER_REQUIRED');
+          || currentRoute?.channel !== candidate.channel || currentRoute.accountId !== candidate.account
+          || currentRoute.to !== candidate.conversation || currentRoute.threadId !== undefined
+          || !selected.routes.some(value => sameRoute(value, candidate))) fail('PERMISSION_OWNER_REQUIRED');
     };
     assertCurrent();
     // Tool intent has no inbound message ID. Only reply_dispatch may capture an owner decision.

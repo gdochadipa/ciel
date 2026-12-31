@@ -390,14 +390,75 @@ async fn read_local_error(
         .into_response())
 }
 
+fn operator_denial(state: &AppState, action: &str) -> Option<Response> {
+    let error = state.bus.check_authority().err()?;
+    let mut response = error.into_response();
+    if action == "status" {
+        if let Some(cause) = state.bus.first_runtime_denial() {
+            response.headers_mut().insert(
+                "x-ciel-runtime-fence-cause",
+                axum::http::HeaderValue::from_static(fence_cause(cause)),
+            );
+        }
+    }
+    Some(response)
+}
+
+// Only reviewed static guard codes may cross the operator boundary.
+fn fence_cause(cause: &'static str) -> &'static str {
+    match cause {
+        "service_environment_conflict"
+        | "runtime_guard_poisoned"
+        | "runtime_process_changed"
+        | "runtime_namespace_changed"
+        | "runtime_descriptor_denied"
+        | "runtime_descriptors_unavailable"
+        | "runtime_journal_authority"
+        | "runtime_state_unavailable"
+        | "launcher_descriptors_unavailable"
+        | "launcher_descriptor_limit"
+        | "launcher_process_identity_mismatch"
+        | "launcher_capabilities"
+        | "launcher_supplementary_groups"
+        | "launcher_no_new_privileges"
+        | "launcher_status_invalid"
+        | "launcher_thread_state"
+        | "gateway_process_changed"
+        | "gateway_process_unavailable"
+        | "gateway_kernel_unavailable"
+        | "gateway_kernel_invalid"
+        | "gateway_thread_limit"
+        | "gateway_namespace_mismatch"
+        | "gateway_plan_authority"
+        | "gateway_plan_binding"
+        | "gateway_plan_invalid"
+        | "gateway_intent_authority"
+        | "gateway_intent_binding"
+        | "gateway_intent_invalid"
+        | "gateway_executable_mismatch"
+        | "gateway_executable_too_large"
+        | "gateway_executable_unsupported"
+        | "file_changed"
+        | "file_metadata"
+        | "file_unavailable"
+        | "extended_acl_forbidden"
+        | "unsafe_ancestor"
+        | "unsafe_input"
+        | "unsafe_state" => cause,
+        _ => "other",
+    }
+}
+
 async fn read_operator(
     State(state): State<AppState>,
     Path(action): Path<String>,
     headers: HeaderMap,
     body: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
-) -> Result<Json<Value>, CoreError> {
+) -> Result<Response, CoreError> {
     read_auth(&state, &headers, true)?;
-    state.bus.check_authority()?;
+    if let Some(denied) = operator_denial(&state, &action) {
+        return Ok(denied);
+    }
     let ledger = read_ledger(&state)?;
     let result = match action.as_str() {
         "create" => ledger.create(read_body(body)?).await?,
@@ -412,8 +473,10 @@ async fn read_operator(
         }
         _ => return Err(CoreError::invalid()),
     };
-    state.bus.check_authority()?;
-    Ok(Json(result))
+    if let Some(denied) = operator_denial(&state, &action) {
+        return Ok(denied);
+    }
+    Ok(Json(result).into_response())
 }
 pub(super) fn parse<T: serde::de::DeserializeOwned>(input: Value) -> Result<T, CoreError> {
     serde_json::from_value(input).map_err(|_| CoreError::invalid())

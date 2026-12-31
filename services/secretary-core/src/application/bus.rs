@@ -291,6 +291,10 @@ impl CommandBus {
         result
     }
 
+    pub(crate) fn first_runtime_denial(&self) -> Option<&'static str> {
+        self.authority.as_ref()?.first_denial()
+    }
+
     pub(crate) fn check_authority(&self) -> Result<(), CoreError> {
         self.authority.as_ref().map_or(Ok(()), |guard| {
             guard

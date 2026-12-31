@@ -96,6 +96,16 @@ Operator control/recovery output is not model-tool output. Mandatory operation
 reconciliation retains its independent authentication and is never stopped by
 model read quotas. Read-only profile still rejects preview/approval/apply.
 
+On authenticated operator `POST /v1/read-budget/operator/status`, a runtime
+guard denial still returns HTTP 503 and the usual error JSON. Its optional
+`x-ciel-runtime-fence-cause` header reports the first guard denial in the
+current Core process. Record this code **before** restarting. A subsequent
+`runtime_fenced` error keeps the same cause. Unlisted codes map to `other`.
+The header identifies a failed check, not the underlying incident or the
+outcome of any pending write. A missing header does not establish readiness.
+Neither status nor recovery can reset the guard. Preserve pending operations
+and reconcile their outcomes through the authorized path after recovery.
+
 `readOnlyRuntime` is opt-in/default false in the plugin. It disables optional
 summary-memory/model completions, reminders and all non-read execution. The legacy
 bridge/profile remains unchanged. Neither this flag nor task creation qualifies a

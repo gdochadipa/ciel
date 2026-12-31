@@ -74,8 +74,12 @@ pub trait PermissionTransaction: Send {
     ) -> PortFuture<'a, Result<Option<Job>, CoreError>>;
     /// Nonterminal objectives, including paused and unresolved reservations.
     fn open_jobs(&mut self) -> PortFuture<'_, Result<i64, CoreError>>;
-    /// The running job or oldest eligible queue entry, excluding fenced files.
-    fn next_job(&mut self, now: i64) -> PortFuture<'_, Result<Option<String>, CoreError>>;
+    /// The sole running job or a page of (ordinal, ID) pairs for the selected unfenced file.
+    fn job_candidates<'a>(
+        &'a mut self,
+        physical_id: Option<&'a str>,
+        after: Option<i64>,
+    ) -> PortFuture<'a, Result<Vec<(i64, String)>, CoreError>>;
     fn resource<'a>(&'a mut self, id: &'a str) -> PortFuture<'a, Result<Resource, CoreError>>;
     fn find_resource<'a>(
         &'a mut self,

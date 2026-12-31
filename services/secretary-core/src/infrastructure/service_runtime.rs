@@ -12,10 +12,7 @@ use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use serde::Deserialize;
 use std::{
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Mutex,
-    },
+    sync::Mutex,
 };
 
 /// Consumed bootstrap proof and command-boundary lifetime checks; not admission.
@@ -32,8 +29,36 @@ pub struct ReadOnlyRuntimeAuthority {
     prepared: ReadOnlyRuntimeSnapshot,
     #[cfg(target_os = "linux")]
     context: super::gateway_launch::RuntimeContext,
-    check_lock: Mutex<()>,
-    fenced: AtomicBool,
+    fence: RuntimeFence,
+}
+
+// Serialize the observation and its first denial. Rechecking a failed guard
+// could replace transient evidence or revive an invalidated authority.
+#[derive(Default)]
+struct RuntimeFence {
+    denial: Mutex<Option<&'static str>>,
+}
+
+impl RuntimeFence {
+    fn check(
+        &self,
+        observe: impl FnOnce() -> Result<(), &'static str>,
+    ) -> Result<(), &'static str> {
+        let mut denial = self.denial.lock().map_err(|_| "runtime_fenced")?;
+        if denial.is_some() {
+            return Err("runtime_fenced");
+        }
+        let result = observe();
+        *denial = result.err();
+        result
+    }
+
+    fn first_denial(&self) -> Option<&'static str> {
+        match self.denial.lock() {
+            Ok(guard) => *guard,
+            Err(_) => Some("runtime_guard_poisoned"),
+        }
+    }
 }
 
 impl ReadOnlyRuntimeAuthority {
@@ -44,15 +69,7 @@ impl ReadOnlyRuntimeAuthority {
     /// # Errors
     /// Returns a sanitized denial; failed objects cannot be revived in place.
     pub fn check_runtime(&self) -> Result<(), &'static str> {
-        let _lock = self.check_lock.lock().map_err(|_| "runtime_fenced")?;
-        if self.fenced.load(Ordering::Acquire) {
-            return Err("runtime_fenced");
-        }
-        let result = self.observe();
-        if result.is_err() {
-            self.fenced.store(true, Ordering::Release);
-        }
-        result
+        self.fence.check(|| self.observe())
     }
 
     fn observe(&self) -> Result<(), &'static str> {
@@ -81,6 +98,10 @@ impl ReadOnlyRuntimeAuthority {
 impl crate::application::ports::RuntimeAuthority for ReadOnlyRuntimeAuthority {
     fn check(&self) -> Result<(), &'static str> {
         self.check_runtime()
+    }
+
+    fn first_denial(&self) -> Option<&'static str> {
+        self.fence.first_denial()
     }
 }
 
@@ -167,8 +188,7 @@ impl ReadOnlyRuntimeSnapshot {
             prepared: self,
             #[cfg(target_os = "linux")]
             context,
-            check_lock: Mutex::new(()),
-            fenced: AtomicBool::new(false),
+            fence: RuntimeFence::default(),
         })
     }
     /// Consume a protected snapshot in the actual single-threaded Core process.
@@ -922,6 +942,57 @@ mod tests {
 
     const CORE: &[u8] = b"SYNTHETIC-CORE-0123456789-abcdefgh";
     const OPERATOR: &[u8] = b"SYNTHETIC-OPERATOR-9876543210-zyxw";
+
+    #[test]
+    fn runtime_fence_preserves_first_denial_and_rejects_later_observations() {
+        let fence = RuntimeFence::default();
+        assert_eq!(fence.check(|| Ok(())), Ok(()));
+        assert_eq!(fence.first_denial(), None);
+        assert_eq!(
+            fence.check(|| Err("runtime_descriptor_denied")),
+            Err("runtime_descriptor_denied")
+        );
+        for _ in 0..2 {
+            assert_eq!(
+                fence.check(|| panic!("fenced guard must not observe again")),
+                Err("runtime_fenced")
+            );
+            assert_eq!(fence.first_denial(), Some("runtime_descriptor_denied"));
+        }
+    }
+
+    #[test]
+    fn runtime_fence_serializes_concurrent_denials() {
+        let fence = RuntimeFence::default();
+        let barrier = std::sync::Barrier::new(2);
+        let barrier = &barrier;
+        let fence = &fence;
+        let mut results = std::thread::scope(|scope| {
+            ["file_changed", "gateway_process_changed"]
+                .map(|code| {
+                    scope.spawn(move || {
+                        barrier.wait();
+                        fence.check(|| Err(code)).unwrap_err()
+                    })
+                })
+                .map(|task| task.join().unwrap())
+        });
+        results.sort_unstable();
+        assert!(matches!(
+            results[0],
+            "file_changed" | "gateway_process_changed"
+        ));
+        assert_eq!(results[1], "runtime_fenced");
+        assert_eq!(fence.first_denial(), Some(results[0]));
+    }
+
+    #[test]
+    fn poisoned_runtime_fence_never_rechecks_or_uses_panic_content() {
+        let fence = RuntimeFence::default();
+        assert!(std::panic::catch_unwind(|| fence.check(|| panic!("private detail"))).is_err());
+        assert_eq!(fence.check(|| Ok(())), Err("runtime_fenced"));
+        assert_eq!(fence.first_denial(), Some("runtime_guard_poisoned"));
+    }
 
     fn credential() -> Value {
         json!({"type":"service_account", "client_email":"synthetic@test-project.iam.gserviceaccount.com",

@@ -36,8 +36,9 @@ revocation. Never use a replay as current authority.
 ## Scheduling and recovery
 
 `Next` reports the running job or the oldest queued candidate by original
-ordinal, skipping stale grants and fenced files. It does not evaluate operator
-policy. `Inspect` reads current state. Reservation rechecks eligibility in
+ordinal. It skips fenced files and jobs outside the current grant or operator
+policy. A missing policy yields no queued candidate. An in-flight reservation
+remains exclusive even after authority changes. `Inspect` reads current state. Reservation rechecks eligibility in
 the write transaction. A job may follow a continuous chain of unchanged
 renewals. The original limits and usage survive rebind and resume.
 

@@ -712,6 +712,30 @@ test('SDK12 stock entry refuses a native key inside another configured agent wor
   } finally { await x.close(); }
 });
 
+for (const drift of ['recipient', 'account', 'channel', 'thread', 'removed']) {
+  test(`SDK12 stock entry blocks ${drift} route drift at final channel handoff`, { timeout: 30000 }, async () => {
+    const x = await stockEntry();
+    try {
+      await x.service.start(x.serviceContext);
+      let prepared = false;
+      x.controls.onPrepare = () => {
+        prepared = true;
+        if (drift === 'recipient') x.native.deliveryContext.to = '+15555550199';
+        if (drift === 'account') x.native.deliveryContext.accountId = 'other';
+        if (drift === 'channel') x.native.deliveryContext.channel = 'telegram';
+        if (drift === 'thread') x.native.deliveryContext.threadId = 'thread';
+        if (drift === 'removed') delete x.native.deliveryContext.to;
+      };
+      const result = await x.execute('ciel_permissions_propose', x.intent);
+      assert.equal(prepared, true);
+      assert.equal(x.controls.sent.length, 0);
+      assert.equal(result.details.error?.code, 'PERMISSION_OWNER_REQUIRED');
+      const retained = await x.core.controller.inspectProposal(x.intent.requestId);
+      assert.deepEqual(retained.deliveries.map(item => [item.state, item.message_id]), [['unknown', null]]);
+    } finally { await x.close(); }
+  });
+}
+
 test('SDK12 stock entry refreshes native currentness at the final channel handoff', { timeout: 30000 }, async () => {
   const x = await stockEntry();
   try {
