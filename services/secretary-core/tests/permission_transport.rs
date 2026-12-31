@@ -549,3 +549,19 @@ fn core_accepts_parseable_generation_representations() {
         assert!(PermissionProtocol::new(&key("native"), &key("operator"), text, binding()).is_ok());
     }
 }
+
+#[tokio::test]
+async fn consent_transport_cannot_construct_internal_job_commands() {
+    let fixture = Fixture::new().await;
+    for role in ["native", "operator"] {
+        for request in [
+            json!({"action":"job","inspect":{"job_id":"job"}}),
+            json!({"action":"job","job_id":"job"}),
+            json!({"action":"inspect","resource_id":"sheet","job":{"action":"reserve"}}),
+        ] {
+            let (status, body) = fixture.command(role, request).await;
+            assert_eq!(status, 401);
+            assert_eq!(body["error"]["code"], "permission_authentication_failed");
+        }
+    }
+}

@@ -1,11 +1,12 @@
 use super::ports::PortFuture;
 use crate::domain::{
     error::CoreError,
-    permission::{validate_clock, PermissionCommand},
+    permission::{jobs::JobPolicy, validate_clock, PermissionCommand},
 };
 use serde_json::Value;
 use std::sync::Arc;
 mod decisions;
+mod jobs;
 mod proposals;
 mod resources;
 mod store;
@@ -21,6 +22,7 @@ pub struct PermissionAuthority {
     ledger: Arc<dyn PermissionLedger>,
     timezone: String,
     clock: Arc<PermissionClock>,
+    job_policy: Option<JobPolicy>,
 }
 impl PermissionAuthority {
     /// Compose Core's clock and a configured owner timezone, never model timestamps.
@@ -32,10 +34,17 @@ impl PermissionAuthority {
             .map_err(|_| crate::domain::permission::invalid())?;
         Ok(Self {
             timezone: timezone.into(),
+            job_policy: None,
             ledger: Arc::new(ledger),
             clock: Arc::new(|| chrono::Utc::now().timestamp()),
         })
     }
+    /// Install operator ceilings for job admission. No jobs may start without them.
+    pub fn with_job_policy(mut self, policy: JobPolicy) -> Self {
+        self.job_policy = Some(policy);
+        self
+    }
+
     /// Supply a trusted clock adapter, including deterministic integration fixtures.
     pub fn with_clock(mut self, clock: impl Fn() -> i64 + Send + Sync + 'static) -> Self {
         self.clock = Arc::new(clock);
@@ -53,6 +62,7 @@ impl PermissionAuthority {
         let now = (self.clock)();
         validate_clock(now, transaction.last_observed_at())?;
         let result = match command {
+            PermissionCommand::Job(command) => self.job(transaction.as_mut(), command, now).await?,
             PermissionCommand::Register { resource } => {
                 self.register(transaction.as_mut(), resource, now).await?
             }

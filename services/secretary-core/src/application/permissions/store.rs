@@ -1,7 +1,7 @@
 use super::{CoreError, PortFuture};
 use crate::domain::permission::{
-    DecisionReceipt, DeliveryReceipt, Grant, OwnerReply, PermissionBinding, PrivateRoute, Proposal,
-    ProposalState, Resource,
+    jobs::Job, DecisionReceipt, DeliveryReceipt, Grant, OwnerReply, PermissionBinding,
+    PrivateRoute, Proposal, ProposalState, Resource,
 };
 
 /// Permission-specific storage; begin must reserve the writer before returning.
@@ -30,6 +30,12 @@ pub struct ReplyEvidence {
 
 /// Named persistence effects computed by the application/domain, never model input.
 pub enum PermissionUpdate<'a> {
+    /// Save the new head and immutable command receipt in the same transaction.
+    Job {
+        job: &'a Job,
+        request_id: &'a str,
+        request_digest: &'a str,
+    },
     Registered {
         resource: &'a Resource,
         revoked_previous: bool,
@@ -58,6 +64,18 @@ pub enum PermissionUpdate<'a> {
 pub trait PermissionTransaction: Send {
     /// Last committed Core timestamp, read after acquiring write ownership.
     fn last_observed_at(&self) -> i64;
+    /// Current validated snapshot in the job-bound journal.
+    fn job<'a>(&'a mut self, id: &'a str) -> PortFuture<'a, Result<Option<Job>, CoreError>>;
+    /// A receipt is historical. Reject any changed use of its request identity.
+    fn job_receipt<'a>(
+        &'a mut self,
+        id: &'a str,
+        digest: &'a str,
+    ) -> PortFuture<'a, Result<Option<Job>, CoreError>>;
+    /// Nonterminal objectives, including paused and unresolved reservations.
+    fn open_jobs(&mut self) -> PortFuture<'_, Result<i64, CoreError>>;
+    /// The running job or oldest eligible queue entry, excluding fenced files.
+    fn next_job(&mut self, now: i64) -> PortFuture<'_, Result<Option<String>, CoreError>>;
     fn resource<'a>(&'a mut self, id: &'a str) -> PortFuture<'a, Result<Resource, CoreError>>;
     fn find_resource<'a>(
         &'a mut self,
@@ -67,6 +85,12 @@ pub trait PermissionTransaction: Send {
         &'a mut self,
         alias: &'a str,
     ) -> PortFuture<'a, Result<Option<String>, CoreError>>;
+    /// Validated historical record for checking renewal continuity only.
+    fn historical_grant<'a>(
+        &'a mut self,
+        resource_id: &'a str,
+        id: &'a str,
+    ) -> PortFuture<'a, Result<Grant, CoreError>>;
     fn head<'a>(
         &'a mut self,
         resource_id: &'a str,

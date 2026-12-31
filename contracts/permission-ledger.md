@@ -7,7 +7,8 @@ and explicit adoption command are specified in
 live source-admission profile. Upgrading the binary does not adopt a journal or
 activate this interface. The native conversation module is described in
 `permission-conversation.md`; qualified host admission/delivery, host admission v2,
-jobs and provider execution remain separate work.
+and provider execution remain separate work. The optional internal
+[job ledger](permission-jobs.md) requires explicit v2 adoption.
 
 ## Composition and trust
 

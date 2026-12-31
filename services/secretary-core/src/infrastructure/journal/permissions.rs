@@ -17,6 +17,8 @@ use serde::{de::DeserializeOwned, Serialize};
 use serde_json::json;
 use sqlx::{Row, Sqlite, Transaction};
 mod decisions;
+mod jobs;
+use crate::domain::permission::jobs::Job;
 mod migration;
 mod proposals;
 mod resources;
@@ -44,6 +46,21 @@ impl Journal {
         journal.recover().await?;
         Ok(journal)
     }
+    /// Explicitly adopt durable jobs. Once upgraded the consent-only profile is refused.
+    ///
+    /// # Errors
+    /// Rejects incompatible bindings, partial schema, failed backup or recovery.
+    pub async fn open_job_bound(
+        directory: &std::path::Path,
+        binding: &PermissionBinding,
+    ) -> Result<Self, CoreError> {
+        binding.validate()?;
+        let journal = Self::open_profile(directory, false, JournalOpenProfile::Job).await?;
+        migration::adopt(&journal, binding).await?;
+        jobs::recover(&journal, binding).await?;
+        journal.recover().await?;
+        Ok(journal)
+    }
     /// Requires prior permission-profile adoption; execution checks the persisted binding.
     /// # Errors
     /// Rejects invalid binding inputs. The persisted binding is checked on each command.
@@ -61,7 +78,7 @@ impl Journal {
         let bound:i64=sqlx::query_scalar("SELECT COUNT(*)
                 FROM sqlite_master
                 WHERE type='table'
-                AND name IN ('permission_runtime_binding','agentic_schema_versions','permission_grants')")
+                AND name IN ('permission_runtime_binding','agentic_schema_versions','permission_grants','agentic_jobs','agentic_job_checkpoints')")
             .fetch_one(&self.pool).await.map_err(|_|storage())?;
         if bound != 0 {
             return Err(CoreError(
@@ -77,6 +94,18 @@ struct SqlitePermissionTransaction {
     journal_guard: Journal,
     binding: PermissionBinding,
     last_observed_at: i64,
+}
+
+impl SqlitePermissionTransaction {
+    fn require_jobs(&self) -> Result<(), CoreError> {
+        if self.journal_guard.profile != JournalOpenProfile::Job {
+            return Err(CoreError(
+                ErrorKind::Forbidden,
+                "permission_job_profile_required",
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl PermissionLedger for JournalPermissions {
@@ -103,7 +132,7 @@ impl PermissionLedger for JournalPermissions {
                     "permission_binding_mismatch",
                 ));
             }
-            migration::check_binding(&mut transaction, &self.binding).await?;
+            migration::check_binding(&mut transaction, &self.binding, self.journal.profile).await?;
             let last_observed_at = sqlx::query_scalar(
                 "SELECT last_observed_at FROM permission_runtime_binding WHERE singleton=1",
             )
@@ -142,6 +171,23 @@ impl PermissionTransaction for SqlitePermissionTransaction {
         alias: &'a str,
     ) -> PortFuture<'a, Result<Option<String>, CoreError>> {
         Box::pin(resources::alias_physical(&mut self.transaction, alias))
+    }
+    fn historical_grant<'a>(
+        &'a mut self,
+        resource_id: &'a str,
+        id: &'a str,
+    ) -> PortFuture<'a, Result<Grant, CoreError>> {
+        Box::pin(async move {
+            self.require_jobs()?;
+            let row =
+                sqlx::query("SELECT * FROM permission_grants WHERE resource_id=? AND grant_id=?")
+                    .bind(resource_id)
+                    .bind(id)
+                    .fetch_one(&mut *self.transaction)
+                    .await
+                    .map_err(|_| storage())?;
+            decode_grant(row, resource_id)
+        })
     }
     fn head<'a>(
         &'a mut self,
@@ -214,14 +260,53 @@ impl PermissionTransaction for SqlitePermissionTransaction {
     ) -> PortFuture<'a, Result<ReplyEvidence, CoreError>> {
         Box::pin(decisions::reply_evidence(&mut self.transaction, reply))
     }
+    fn job<'a>(&'a mut self, id: &'a str) -> PortFuture<'a, Result<Option<Job>, CoreError>> {
+        Box::pin(async move {
+            self.require_jobs()?;
+            jobs::load(&mut self.transaction, id).await
+        })
+    }
+    fn job_receipt<'a>(
+        &'a mut self,
+        id: &'a str,
+        digest: &'a str,
+    ) -> PortFuture<'a, Result<Option<Job>, CoreError>> {
+        Box::pin(async move {
+            self.require_jobs()?;
+            jobs::replay(&mut self.transaction, id, digest).await
+        })
+    }
+    fn open_jobs(&mut self) -> PortFuture<'_, Result<i64, CoreError>> {
+        Box::pin(async move {
+            self.require_jobs()?;
+            sqlx::query_scalar("SELECT count(*) FROM agentic_jobs WHERE state IN ('queued','running','paused','unknown')")
+                .fetch_one(&mut *self.transaction)
+                .await
+                .map_err(|_| storage())
+        })
+    }
+    fn next_job(&mut self, now: i64) -> PortFuture<'_, Result<Option<String>, CoreError>> {
+        Box::pin(async move {
+            self.require_jobs()?;
+            jobs::next(&mut self.transaction, now).await
+        })
+    }
     fn persist<'a>(
         &'a mut self,
         update: PermissionUpdate<'a>,
         now: i64,
     ) -> PortFuture<'a, Result<(), CoreError>> {
         Box::pin(async move {
+            if matches!(update, PermissionUpdate::Job { .. }) {
+                self.require_jobs()?;
+            }
             let transaction = &mut self.transaction;
             match update {
+                PermissionUpdate::Job {
+                    job,
+                    request_id,
+                    request_digest,
+                } => jobs::save(transaction, job, Some((request_id, request_digest)), now).await,
                 PermissionUpdate::Registered {
                     resource,
                     revoked_previous,
@@ -371,21 +456,21 @@ async fn head(
     .fetch_optional(&mut **tx)
     .await
     .map_err(|_| storage())?;
-    row.map(|row| {
-        let grant: Grant = decode(row.get("body"))?;
-        if grant.resource.resource_id != resource_id
-            || grant.grant_id != row.get::<String, _>("grant_id")
-            || grant.source_receipt_id != row.get::<String, _>("source_receipt_id")
-            || grant.starts_at != row.get::<i64, _>("starts_at")
-            || grant.expires_at != row.get::<i64, _>("expires_at")
-            || request_digest("ciel.permission.grant.v1", &grant)
-                != row.get::<String, _>("body_digest")
-        {
-            return Err(storage());
-        }
-        Ok(grant)
-    })
-    .transpose()
+    row.map(|row| decode_grant(row, resource_id)).transpose()
+}
+
+fn decode_grant(row: sqlx::sqlite::SqliteRow, resource_id: &str) -> Result<Grant, CoreError> {
+    let grant: Grant = decode(row.get("body"))?;
+    if grant.resource.resource_id != resource_id
+        || grant.grant_id != row.get::<String, _>("grant_id")
+        || grant.source_receipt_id != row.get::<String, _>("source_receipt_id")
+        || grant.starts_at != row.get::<i64, _>("starts_at")
+        || grant.expires_at != row.get::<i64, _>("expires_at")
+        || request_digest("ciel.permission.grant.v1", &grant) != row.get::<String, _>("body_digest")
+    {
+        return Err(storage());
+    }
+    Ok(grant)
 }
 async fn proposal(
     tx: &mut Transaction<'_, Sqlite>,
