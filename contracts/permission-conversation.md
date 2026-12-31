@@ -172,6 +172,10 @@ test internals select its hook/registry lifecycle. Production imports public SDK
 modules only. Authorization loads lazily when the Node host adapter is invoked,
 so the legacy built entry remains loadable in pinned Bun 1.2.21. Both source and
 full verification include that built-entry load check. Native custody, routes and channel delivery are synthetic fixtures.
+A separate child holds the first SDK state worker open past the proposal deadline.
+It releases the worker, waits for the outbound call to settle, restarts Core
+and cycles the plugin service in the same SDK process. Replay preserves unknown delivery with zero platform calls.
+This injected fault tests recovery only. It does not establish startup latency.
 The HTTP fixture's configurable owner is test-only, guarded and never a runtime
 bypass. These results do not qualify live native owner/private ingress, platform
 receipt identity, Linux protection or live Google access. Stock entry registration

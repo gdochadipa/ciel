@@ -116,7 +116,8 @@ fn package_hashes(compressed: &[u8]) -> Result<BTreeMap<&'static str, String>, &
         "version": expected_manifest["version"],
         "type": "module",
         "license": "MIT",
-        "peerDependencies": {"openclaw": "2026.10.7"},
+        // Packaging supports both SDKs. The protected build toolchain stays pinned separately.
+        "peerDependencies": {"openclaw": "2026.10.7 || 2026.12.3"},
         "openclaw": {"extensions": ["./dist/index.js"]}
     });
     if manifest != expected_manifest || metadata != expected_metadata {
