@@ -2,7 +2,7 @@ use super::*;
 use crate::domain::{
     error::ErrorKind,
     permission::{
-        jobs::{current_grant, Job, JobChange, JobCommand},
+        jobs::{current_grant, Job, JobChange, JobCommand, JobState},
         request_digest, Grant,
     },
     write_model::valid_id,
@@ -46,6 +46,53 @@ impl PermissionAuthority {
             .ok_or(CoreError(ErrorKind::Forbidden, "job_policy_required"))
     }
 
+    async fn eligible_head(
+        &self,
+        transaction: &mut dyn PermissionTransaction,
+        job: &Job,
+        now: i64,
+    ) -> Result<String, CoreError> {
+        let grant = self
+            .job_grant(transaction, &job.resource_id, job.limits, now)
+            .await?;
+        checked_head(transaction, job, grant).await
+    }
+
+    async fn next_job(
+        &self,
+        transaction: &mut dyn PermissionTransaction,
+        now: i64,
+    ) -> Result<Option<Job>, CoreError> {
+        let file = self
+            .job_policy
+            .as_ref()
+            .map(|policy| policy.physical_id.as_str());
+        let mut after = None;
+        loop {
+            let page = transaction.job_candidates(file, after).await?;
+            let Some((last, _)) = page.last() else {
+                return Ok(None);
+            };
+            after = Some(*last);
+            for (_, id) in page {
+                let job = load_job(transaction, &id).await?;
+                if job.state == JobState::Running {
+                    return Ok(Some(job));
+                }
+                // A narrowed ceiling can make an older job ineligible after restart.
+                // Skip only permission denials. Storage and integrity errors must propagate.
+                match self.eligible_head(transaction, &job, now).await {
+                    Ok(_) => return Ok(Some(job)),
+                    Err(CoreError(
+                        ErrorKind::Forbidden,
+                        "job_permission_required" | "job_policy_required",
+                    )) => continue,
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+    }
+
     pub(super) async fn job(
         &self,
         transaction: &mut dyn PermissionTransaction,
@@ -56,8 +103,8 @@ impl PermissionAuthority {
             return Ok(report(load_job(transaction, job_id).await?, false));
         }
         if let JobCommand::Next = command {
-            return match transaction.next_job(now).await? {
-                Some(id) => Ok(report(load_job(transaction, &id).await?, false)),
+            return match self.next_job(transaction, now).await? {
+                Some(job) => Ok(report(job, false)),
                 None => Ok(json!({"job":null,"replayed":false,"execution_ready":false})),
             };
         }
@@ -99,13 +146,13 @@ impl PermissionAuthority {
                 }
                 // Cancellation and accounting remain possible even after authority expires.
                 if matches!(change, JobChange::Reserve { .. } | JobChange::Resume) {
-                    let grant = self
-                        .job_grant(transaction, &job.resource_id, job.limits, now)
-                        .await?;
-                    rebind(transaction, &mut job, grant).await?;
+                    job.grant_id = self.eligible_head(transaction, &job, now).await?;
                 }
                 if matches!(change, JobChange::Reserve { .. })
-                    && transaction.next_job(now).await?.as_ref() != Some(&job_id)
+                    && self
+                        .next_job(transaction, now)
+                        .await?
+                        .is_none_or(|next| next.job_id != job_id)
                 {
                     return Err(CoreError(ErrorKind::Conflict, "job_not_next"));
                 }
@@ -130,18 +177,17 @@ impl PermissionAuthority {
     }
 }
 
-async fn rebind(
+async fn checked_head(
     transaction: &mut dyn PermissionTransaction,
-    job: &mut Job,
+    job: &Job,
     mut grant: Grant,
-) -> Result<(), CoreError> {
+) -> Result<String, CoreError> {
     let head = grant.grant_id.clone();
     let mut seen = std::collections::HashSet::new();
     loop {
         job.check_binding(&grant)?;
         if grant.grant_id == job.grant_id {
-            job.grant_id = head;
-            return Ok(());
+            return Ok(head);
         }
         let denied = CoreError(ErrorKind::Forbidden, "job_permission_required");
         if !seen.insert(grant.grant_id) {

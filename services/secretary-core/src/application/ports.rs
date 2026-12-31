@@ -21,11 +21,25 @@ pub trait RuntimeAuthority: Send + Sync {
     /// # Errors
     /// Returns a sanitized static denial code.
     fn check(&self) -> Result<(), &'static str>;
+
+    /// Retained first denial for operator diagnostics, without checking or granting authority.
+    ///
+    /// ```
+    /// use secretary_core::application::ports::RuntimeAuthority;
+    /// fn cause(guard: &dyn RuntimeAuthority) -> Option<&'static str> { guard.first_denial() }
+    /// ```
+    fn first_denial(&self) -> Option<&'static str> {
+        None
+    }
 }
 
 impl<T: RuntimeAuthority + ?Sized> RuntimeAuthority for std::sync::Arc<T> {
     fn check(&self) -> Result<(), &'static str> {
         self.as_ref().check()
+    }
+
+    fn first_denial(&self) -> Option<&'static str> {
+        self.as_ref().first_denial()
     }
 }
 

@@ -32,7 +32,7 @@ async fn authorized() -> Fixture {
 }
 
 async fn with_policy(policy: Option<JobPolicy>) -> Fixture {
-    let mut fixture = Fixture::new("2026-03-01T00:00:00Z", "UTC").await;
+    let fixture = Fixture::new("2026-03-01T00:00:00Z", "UTC").await;
     let proposal = fixture.propose("scope", false, false).await;
     fixture.delivered(&proposal, "summary", "sent").await;
     let receipt = execute(
@@ -41,6 +41,10 @@ async fn with_policy(policy: Option<JobPolicy>) -> Fixture {
     )
     .await;
     assert_eq!(receipt["outcome"], "accepted");
+    reopen(fixture, policy).await
+}
+
+async fn reopen(mut fixture: Fixture, policy: Option<JobPolicy>) -> Fixture {
     drop(fixture.bus);
     let journal = Journal::open_job_bound(fixture.directory.path(), &binding())
         .await
@@ -309,4 +313,43 @@ async fn selected_tabs_replay_in_either_order() {
     };
     let first = job(&f, selected([1, 2])).await.unwrap();
     assert_eq!(job(&f, selected([2, 1])).await.unwrap(), first);
+}
+
+#[tokio::test]
+async fn narrowed_operator_ceiling_does_not_starve_later_eligible_work() {
+    let mut initial = policy();
+    initial.max_open_jobs = std::num::NonZeroU16::new(33).unwrap();
+    let f = with_policy(Some(initial)).await;
+    let large = job(&f, queue(&f, "large", PermissionAction::Read))
+        .await
+        .unwrap();
+    // Fill a full candidate page with jobs above the new ceiling.
+    for i in 1..32 {
+        job(&f, queue(&f, &format!("large-{i}"), PermissionAction::Read))
+            .await
+            .unwrap();
+    }
+    let mut small_request = queue(&f, "small", PermissionAction::Read);
+    if let JobCommand::Queue { limits, .. } = &mut small_request {
+        limits.read_calls = 1;
+    }
+    let small = job(&f, small_request).await.unwrap();
+    let f = reopen(f, None).await;
+    assert_eq!(job(&f, JobCommand::Next).await.unwrap(), Value::Null);
+    let mut reduced = policy();
+    reduced.ceiling.read_calls = 1;
+    let f = reopen(f, Some(reduced)).await;
+    assert_eq!(job(&f, JobCommand::Next).await.unwrap(), small);
+    assert_eq!(
+        job(&f, reserve(&large, "denied")).await.unwrap_err(),
+        "job_policy_required"
+    );
+    let running = job(&f, reserve(&small, "allowed")).await.unwrap();
+    assert_eq!(job(&f, JobCommand::Next).await.unwrap(), running);
+    assert_eq!(
+        job(&f, update(&large, "stop-large", JobChange::Cancel))
+            .await
+            .unwrap()["state"],
+        "cancelled"
+    );
 }

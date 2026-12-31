@@ -104,40 +104,28 @@ async fn checked_running(tx: &mut Transaction<'_, Sqlite>) -> Result<Option<Stri
         .map_err(|_| storage())
 }
 
-pub(super) async fn next(
+pub(super) async fn candidates(
     tx: &mut Transaction<'_, Sqlite>,
-    now: i64,
-) -> Result<Option<String>, CoreError> {
-    if let Some(id) = checked_running(tx).await? {
-        return Ok(Some(id));
+    physical_id: Option<&str>,
+    after: Option<i64>,
+) -> Result<Vec<(i64, String)>, CoreError> {
+    // Running reservations stay exclusive even when policy is withdrawn.
+    if after.is_none() {
+        if let Some(id) = checked_running(tx).await? {
+            return Ok(vec![(0, id)]);
+        }
     }
-    // Skip stale queue entries without treating this scheduling hint as authority.
-    // The application revalidates the chosen grant, job and scope before reservation.
-    sqlx::query_scalar(
-        "WITH RECURSIVE lineage(resource_id,grant_id,body) AS (
-            SELECT h.resource_id,g.grant_id,g.body FROM permission_heads h
-            JOIN permission_grants g ON g.grant_id=h.grant_id AND g.resource_id=h.resource_id
-            UNION
-            SELECT p.resource_id,p.grant_id,p.body FROM lineage l
-            JOIN permission_grants p ON p.grant_id=json_extract(l.body,'$.renewed_from')
-                AND p.resource_id=l.resource_id
-                AND json_extract(p.body,'$.scope_digest')=json_extract(l.body,'$.scope_digest')
-                AND json_extract(p.body,'$.resource.epoch')=json_extract(l.body,'$.resource.epoch')
-         )
-         SELECT j.job_id FROM agentic_jobs j
+    sqlx::query_as(
+        "SELECT j.queue_ordinal,j.job_id FROM agentic_jobs j
          JOIN permission_resources r ON r.resource_id=j.resource_id
-         JOIN permission_heads h ON h.resource_id=r.resource_id
-         JOIN permission_grants g ON g.grant_id=h.grant_id AND g.resource_id=r.resource_id
-         JOIN lineage l ON l.grant_id=j.grant_id AND l.resource_id=j.resource_id
-         WHERE j.state='queued' AND g.starts_at<=? AND ?<g.expires_at
-           AND json_extract(g.body,'$.resource.epoch')=r.epoch
+         WHERE j.state='queued' AND r.physical_id=? AND j.queue_ordinal>?
            AND NOT EXISTS (SELECT 1 FROM agentic_jobs f
                            WHERE f.resource_id=j.resource_id AND f.state='unknown')
-         ORDER BY j.queue_ordinal LIMIT 1",
+         ORDER BY j.queue_ordinal LIMIT 32",
     )
-    .bind(now)
-    .bind(now)
-    .fetch_optional(&mut **tx)
+    .bind(physical_id)
+    .bind(after.unwrap_or(i64::MIN))
+    .fetch_all(&mut **tx)
     .await
     .map_err(|_| storage())
 }

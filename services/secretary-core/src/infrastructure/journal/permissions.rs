@@ -285,10 +285,14 @@ impl PermissionTransaction for SqlitePermissionTransaction {
                 .map_err(|_| storage())
         })
     }
-    fn next_job(&mut self, now: i64) -> PortFuture<'_, Result<Option<String>, CoreError>> {
+    fn job_candidates<'a>(
+        &'a mut self,
+        physical_id: Option<&'a str>,
+        after: Option<i64>,
+    ) -> PortFuture<'a, Result<Vec<(i64, String)>, CoreError>> {
         Box::pin(async move {
             self.require_jobs()?;
-            jobs::next(&mut self.transaction, now).await
+            jobs::candidates(&mut self.transaction, physical_id, after).await
         })
     }
     fn persist<'a>(

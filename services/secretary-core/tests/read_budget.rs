@@ -298,7 +298,7 @@ mod http {
         Router,
     };
     use secretary_core::{
-        application::ports::{PortFuture, WorkspacePort, WriteOutcome},
+        application::ports::{PortFuture, RuntimeAuthority, WorkspacePort, WriteOutcome},
         domain::{
             error::CoreError,
             operation::Preview,
@@ -355,6 +355,13 @@ mod http {
     }
     impl Fixture {
         async fn new(max_bytes: u64, text: &str) -> Self {
+            Self::with_guard(max_bytes, text, None).await
+        }
+        async fn with_guard(
+            max_bytes: u64,
+            text: &str,
+            guard: Option<Arc<dyn RuntimeAuthority>>,
+        ) -> Self {
             let directory = tempfile::tempdir().unwrap();
             let reads = Arc::new(AtomicUsize::new(0));
             let mut policy = policy();
@@ -366,7 +373,7 @@ mod http {
             let registry: Registry =
                 serde_json::from_str(include_str!("../../../config/workspace.example.json"))
                     .unwrap();
-            let state = AppState::new_read_only(
+            let mut state = AppState::new_read_only(
                 registry,
                 CORE.into(),
                 "owner".into(),
@@ -383,6 +390,9 @@ mod http {
             .unwrap()
             .with_read_tasks(ledger, OPERATOR.into())
             .unwrap();
+            if let Some(guard) = guard {
+                state.bus = state.bus.with_runtime_authority(guard).unwrap();
+            }
             Self {
                 app: secretary_core::router(state),
                 reads,
@@ -440,6 +450,93 @@ mod http {
                 .await
                 .1
         }
+    }
+
+    struct FailingAuthority {
+        fail_at: usize,
+        checks: AtomicUsize,
+        cause: &'static str,
+    }
+    impl RuntimeAuthority for FailingAuthority {
+        fn check(&self) -> Result<(), &'static str> {
+            if self.checks.fetch_add(1, Ordering::SeqCst) >= self.fail_at {
+                Err("runtime_fenced")
+            } else {
+                Ok(())
+            }
+        }
+        fn first_denial(&self) -> Option<&'static str> {
+            Some(self.cause)
+        }
+    }
+
+    async fn diagnostic_request(
+        f: &Fixture,
+        path: &str,
+        token: &str,
+    ) -> (u16, Option<String>, Value) {
+        let request = Request::post(path)
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from("{}"))
+            .unwrap();
+        let response = f.app.clone().oneshot(request).await.unwrap();
+        let code = response.status().as_u16();
+        let cause = response
+            .headers()
+            .get("x-ciel-runtime-fence-cause")
+            .map(|v| v.to_str().unwrap().to_owned());
+        let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
+        (code, cause, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    #[tokio::test]
+    async fn fence_cause_only_reaches_authenticated_operator_status_on_denial() {
+        const STATUS: &str = "/v1/read-budget/operator/status";
+        let denial = json!({"ok":false,"error":{"code":"runtime_fenced","message":"runtime_fenced","retryable":false}});
+        for (fail_at, cause) in [
+            (0, "gateway_process_changed"),
+            (1, "gateway_process_changed"),
+            (0, "gateway_executable_too_large"),
+            (1, "gateway_executable_unsupported"),
+        ] {
+            let guard = Arc::new(FailingAuthority {
+                fail_at,
+                checks: AtomicUsize::new(0),
+                cause,
+            });
+            let f = Fixture::with_guard(4096, "private", Some(guard.clone())).await;
+            let denied = diagnostic_request(&f, STATUS, CORE).await;
+            assert_eq!((denied.0, denied.1), (401, None));
+            assert_eq!(guard.checks.load(Ordering::SeqCst), 0);
+            assert_eq!(
+                diagnostic_request(&f, STATUS, OPERATOR).await,
+                (503, Some(cause.into()), denial.clone())
+            );
+            assert_eq!(guard.checks.load(Ordering::SeqCst), fail_at + 1);
+            for (path, token) in [
+                ("/v1/read-budget/operator/close", OPERATOR),
+                ("/v1/read-budget/reserve", CORE),
+            ] {
+                assert_eq!(
+                    diagnostic_request(&f, path, token).await,
+                    (503, None, denial.clone())
+                );
+            }
+            assert_eq!(f.reads.load(Ordering::SeqCst), 0);
+        }
+        let guard = Arc::new(FailingAuthority {
+            fail_at: 2,
+            checks: AtomicUsize::new(0),
+            cause: "runtime_unlisted_value",
+        });
+        let f = Fixture::with_guard(4096, "private", Some(guard)).await;
+        let success = diagnostic_request(&f, STATUS, OPERATOR).await;
+        assert_eq!((success.0, success.1), (200, None));
+        assert_eq!(
+            diagnostic_request(&f, STATUS, OPERATOR).await,
+            (503, Some("other".into()), denial)
+        );
     }
 
     #[tokio::test]
